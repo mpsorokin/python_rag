@@ -47,7 +47,7 @@ def app(fake_settings: Settings) -> FastAPI:
 
     @app.get("/missing")
     async def missing() -> None:
-        raise DocumentNotFoundError("Документ не найден", details={"id": "doc_1"})
+        raise DocumentNotFoundError("Document not found", details={"id": "doc_1"})
 
     @app.post("/login")
     async def login(body: Credentials) -> None: ...
@@ -84,7 +84,7 @@ async def test_app_error_format(client: AsyncClient) -> None:
     assert response.json() == {
         "error": {
             "code": "document_not_found",
-            "message": "Документ не найден",
+            "message": "Document not found",
             "details": {"id": "doc_1"},
             "request_id": response.headers["X-Request-ID"],
         }

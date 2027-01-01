@@ -43,28 +43,13 @@ class RequestContextMiddleware:
 
         started_at = time.perf_counter()
         status_code: int | None = None
+        logged = False
 
-        async def send_with_ids(message: Message) -> None:
-            nonlocal status_code
-            if message["type"] == "http.response.start":
-                status_code = message["status"]
-                response_headers = MutableHeaders(scope=message)
-                response_headers[REQUEST_ID_HEADER] = request_id
-                response_headers[CORRELATION_ID_HEADER] = correlation_id
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_with_ids)
-        except Exception:
-            logger.exception("unhandled_exception")
-            if status_code is not None:
-                # Headers are on the wire. Let the server close the connection.
-                raise
-            response = error_response(
-                HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Внутренняя ошибка сервера"
-            )
-            await response(scope, receive, send_with_ids)
-        finally:
+        def log_request() -> None:
+            nonlocal logged
+            if logged:
+                return
+            logged = True
             logger.info(
                 "http_request",
                 extra={
@@ -74,5 +59,31 @@ class RequestContextMiddleware:
                     "duration_ms": round((time.perf_counter() - started_at) * 1000, 1),
                 },
             )
+
+        async def send_with_ids(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                response_headers = MutableHeaders(scope=message)
+                response_headers[REQUEST_ID_HEADER] = request_id
+                response_headers[CORRELATION_ID_HEADER] = correlation_id
+            await send(message)
+            # Background tasks run after the last byte and are not a part of the request time.
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                log_request()
+
+        try:
+            await self.app(scope, receive, send_with_ids)
+        except Exception:
+            logger.exception("unhandled_exception")
+            if status_code is not None:
+                # Headers are on the wire. Let the server close the connection.
+                raise
+            response = error_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error"
+            )
+            await response(scope, receive, send_with_ids)
+        finally:
+            log_request()
             request_id_var.reset(request_token)
             correlation_id_var.reset(correlation_token)

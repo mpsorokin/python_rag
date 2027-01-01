@@ -59,7 +59,7 @@ async def _handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
     return error_response(
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "validation_error",
-        "Запрос не прошёл проверку",
+        "Request validation failed",
         details,
     )
 

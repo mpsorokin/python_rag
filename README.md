@@ -1,56 +1,86 @@
 # KnowledgeHub AI
 
-Сервис вопросов и ответов по корпоративной документации: пользователь загружает документы в свой workspace и получает ответы со ссылками на источники.
+A question answering service for corporate documentation: users upload documents to their workspace and get answers with links to the sources.
 
-Реализованы регистрация, управление сессиями, пространствами и ролями участников. Загрузка документов и ответы по ним пока в разработке.
+Registration, sessions, workspaces, member roles, and document upload and parsing are implemented. Search and answers over documents are still in development.
 
-## Запуск
+## Getting started
 
-Нужен Docker.
+Docker is required.
 
 ```bash
 cp .env.example .env
 docker compose up -d --build --wait api
 ```
 
-Сервис `init` применяет миграции Alembic и создаёт bucket в S3 до старта API. При обновлении существующего `.env` добавьте `JWT_SECRET`. Сгенерировать случайное значение можно командой `python -c "import secrets; print(secrets.token_urlsafe(48))"`. В production ключ из примера запрещён.
+The `init` service applies Alembic migrations and creates the S3 bucket before the API starts. If you are updating an existing `.env`, add `JWT_SECRET`. To generate a random value, run `python -c "import secrets; print(secrets.token_urlsafe(48))"`. The example key is rejected in production.
 
-- Документация API: http://localhost:8000/docs
-- Состояние зависимостей: http://localhost:8000/health/ready
+- API documentation: http://localhost:8000/docs
+- Dependency status: http://localhost:8000/health/ready
 
-Если порт занят, поменяйте `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` или `S3_PORT` в `.env`. Вместе с `S3_PORT` меняется и `S3_ENDPOINT_URL`.
+If a port is taken, change `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` or `S3_PORT` in `.env`. When you change `S3_PORT`, update `S3_ENDPOINT_URL` as well.
 
-## Первый вход и создание пространства
+## First login and workspace
 
-Откройте [Swagger UI](http://localhost:8000/docs). Все пути ниже указаны относительно `/api/v1`.
+Open [Swagger UI](http://localhost:8000/docs). All paths below are relative to `/api/v1`.
 
-1. Вызовите `POST /auth/register`, затем `POST /auth/login` с тем же JSON. Пароль должен содержать от 8 до 256 символов.
+1. Call `POST /auth/register`, then `POST /auth/login` with the same JSON. The password must be 8 to 256 characters long.
 
    ```json
    {"email": "alice@example.com", "password": "replace-this-demo-password"}
    ```
 
-2. В **Authorize** вставьте значение `access_token`. Проверьте профиль через `GET /auth/me`. Вне Swagger передавайте заголовок `Authorization: Bearer <access_token>`.
-3. Создайте пространство через `POST /workspaces` с телом `{"name": "Engineering"}`. Создатель получает роль `owner`. Сохраните `id` из ответа.
-4. Зарегистрируйте второго пользователя. Вызовите `POST /workspaces/{workspace_id}/members` с телом `{"email": "bob@example.com", "role": "member"}`. Зарегистрированный пользователь получает доступ сразу. Почтовые приглашения не отправляются.
+2. Paste the `access_token` value into **Authorize**. Check your profile with `GET /auth/me`. Outside Swagger, send the `Authorization: Bearer <access_token>` header.
+3. Create a workspace with `POST /workspaces` and the body `{"name": "Engineering"}`. The creator gets the `owner` role. Save the `id` from the response.
+4. Register a second user. Call `POST /workspaces/{workspace_id}/members` with the body `{"email": "bob@example.com", "role": "member"}`. A registered user gets access immediately. No email invitations are sent.
 
-### Сессии
+### Sessions
 
-Access-токен действует до 15 минут. Для `POST /auth/refresh` и `POST /auth/logout` передайте `{"refresh_token": "..."}`. Каждое обновление возвращает новую пару токенов. Срок всей цепочки составляет 30 дней с момента входа.
+An access token is valid for up to 15 minutes. For `POST /auth/refresh` and `POST /auth/logout`, send `{"refresh_token": "..."}`. Each refresh returns a new pair of tokens. The whole chain expires 30 days after login.
 
-Используется строгая ротация. Повторный refresh со старым токеном отзывает всю цепочку, включая уже выпущенные access-токены, как и logout. Другие входы того же пользователя остаются активными. Клиенту нужно согласовывать обновление между вкладками. Если две вкладки одновременно отправят один refresh-токен, потребуется новый вход.
+Rotation is strict. Reusing an old refresh token revokes the whole chain, including access tokens that were already issued, just like logout does. Other logins of the same user stay active. Clients must coordinate refreshes between tabs: if two tabs send the same refresh token at once, the user has to log in again.
 
-### Права и настройки
+### Permissions and settings
 
-- Все участники видят своё пространство. Для посторонних API возвращает `404`. Участник с недостаточными правами получает `403`.
-- `admin` и `owner` видят список участников и управляют ими. Для смены роли и удаления используйте `PATCH` и `DELETE /workspaces/{workspace_id}/members/{user_id}`. Допустимые роли — `viewer`, `member`, `admin`, `owner`.
-- Только `owner` меняет настройки, удаляет пространство, назначает и снимает владельцев. Попытка понизить или удалить последнего владельца вернёт `409`.
-- `PATCH /workspaces/{workspace_id}` принимает частичные изменения, например `{"settings":{"chunk_size":256,"chunk_overlap":32}}`. Сервер проверяет результат после объединения с текущими настройками. Перекрытие должно быть меньше размера фрагмента, а `context_top_k` не может превышать `retrieval_top_k`. Модель embeddings и версия индекса доступны только для чтения.
-- Списки пространств и участников принимают `page` и `page_size`. По умолчанию выдаётся первая страница из 20 элементов, максимум 100 на страницу. Ответ содержит `items`, `total`, `page` и `page_size`.
+- Every member can see their workspace. For outsiders the API returns `404`. A member without sufficient permissions gets `403`.
+- `admin` and `owner` can list and manage members. To change a role or remove a member, use `PATCH` and `DELETE /workspaces/{workspace_id}/members/{user_id}`. The available roles are `viewer`, `member`, `admin` and `owner`.
+- Only an `owner` can change settings, delete the workspace, and appoint or remove owners. An attempt to demote or remove the last owner returns `409`.
+- `PATCH /workspaces/{workspace_id}` accepts partial changes, for example `{"settings":{"chunk_size":256,"chunk_overlap":32}}`. The server validates the result after merging it with the current settings. The overlap must be smaller than the chunk size, and `context_top_k` cannot exceed `retrieval_top_k`. The embedding model and index version are read-only.
+- Lists accept `page` and `page_size`. The default is the first page of 20 items, with a maximum of 100 per page. The response contains `items`, `total`, `page` and `page_size`.
 
-## Разработка
+## Documents
 
-Нужен [uv](https://docs.astral.sh/uv/). Python 3.12 он установит сам.
+Upload a file with `POST /workspaces/{workspace_id}/documents` in the `file` form field:
+
+```bash
+curl -H "Authorization: Bearer <access_token>" -F file=@guide.pdf \
+  http://localhost:8000/api/v1/workspaces/<workspace_id>/documents
+```
+
+The API responds with `202` right away, while the text is extracted and split into chunks in the background. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the result.
+
+- Supported formats are TXT, Markdown, PDF with a text layer, DOCX and HTML, up to 25 MB. The content must match the extension, otherwise the response is `415`. For older text files, the CP1251, KOI8-R and CP866 encodings are detected.
+- Uploading the same file to a workspace again returns `409` and the `document_id` of the existing document.
+- If processing fails, the `failed` status includes a code and a reason, for example `no_text_layer` for a scan without OCR.
+- `member` and above can upload documents, `admin` and `owner` can delete and reindex them, and all members can view them.
+
+### Chunks
+
+Chunking is configured in the workspace settings: `chunk_strategy`, `chunk_size` and `chunk_overlap`. Sizes are measured in `cl100k_base` tokens.
+
+| Strategy | How it splits |
+|---|---|
+| `structure` (default) | By headings and paragraphs. Code and tables stay whole if they fit within the limit |
+| `sliding` | Fixed-size windows that overlap by `chunk_overlap` |
+| `fixed` | Fixed-size windows without overlap |
+
+New settings apply to subsequent uploads. To apply them to an existing document, call `POST /documents/{document_id}/reindex`. The previous version stays available until the new one is ready, and remains in place if reindexing fails.
+
+Processing currently runs inside the API process, so a restart interrupts unfinished jobs. The affected document stays in an intermediate status and has to be reindexed.
+
+## Development
+
+[uv](https://docs.astral.sh/uv/) is required. It installs Python 3.12 automatically.
 
 ```bash
 uv sync
@@ -60,7 +90,7 @@ uv run python -m scripts.init_storage
 uv run uvicorn app.main:create_app --factory --reload
 ```
 
-Для запуска проверок используйте следующие команды.
+Run the checks with these commands:
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
@@ -69,4 +99,4 @@ uv run pytest -m "not integration"   # Runs without external services
 uv run pre-commit install            # Run checks before each commit
 ```
 
-Интеграционные тесты создают отдельную временную БД и применяют миграции один раз за прогон. Нужны права `CREATEDB` и возможность установить `vector`, доступные в локальном Compose. Обычные тесты откатывают транзакцию после каждого сценария. Для проверок конкурентных запросов нужны независимые транзакции, поэтому они работают на одноразовых копиях тестовой БД.
+Integration tests create a separate temporary database and apply migrations once per run. They need the `CREATEDB` privilege and permission to install `vector`, both available in the local Compose setup. Regular tests roll back their transaction after each scenario. Tests of concurrent requests need independent transactions, so they run on disposable copies of the test database.

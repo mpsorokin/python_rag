@@ -2,7 +2,7 @@ from http import HTTPStatus
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, BackgroundTasks, Body
 
 from app.api.pagination import Page, PageParams
 from app.db.session import Session
@@ -22,6 +22,8 @@ from app.modules.workspaces.schemas import (
     WorkspacePatch,
     WorkspaceResponse,
 )
+from app.providers.storage.base import discard_files
+from app.providers.storage.dependencies import Storage
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
@@ -54,8 +56,11 @@ async def update_workspace(
 
 
 @router.delete("/{workspace_id}", status_code=HTTPStatus.NO_CONTENT, summary="Удалить пространство")
-async def delete_workspace(ctx: OwnerWriteContext, session: Session) -> None:
+async def delete_workspace(
+    ctx: OwnerWriteContext, session: Session, storage: Storage, background: BackgroundTasks
+) -> None:
     await service.delete_workspace(session, ctx)
+    background.add_task(discard_files, storage, f"{ctx.workspace_id}/")
 
 
 @router.get("/{workspace_id}/members", summary="Список участников")

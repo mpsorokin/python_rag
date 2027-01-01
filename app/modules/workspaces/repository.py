@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.pagination import Page, Pagination, paginate
@@ -16,6 +16,15 @@ async def get_workspace(session: AsyncSession, ctx: WorkspaceContext) -> Workspa
     if workspace is None:
         raise WorkspaceNotFoundError
     return workspace
+
+
+async def bump_index_version(session: AsyncSession, ctx: WorkspaceContext) -> None:
+    """Any change of searchable content makes cached search results obsolete."""
+    await session.execute(
+        update(Workspace)
+        .where(Workspace.id == ctx.workspace_id)
+        .values(index_version=Workspace.index_version + 1)
+    )
 
 
 async def list_members(
@@ -40,7 +49,7 @@ async def get_member(
     )
     row = result.one_or_none()
     if row is None:
-        raise MemberNotFoundError("Участник не найден")
+        raise MemberNotFoundError("Member not found")
     return row[0], row[1]
 
 

@@ -46,6 +46,7 @@ def require_role(
 
 
 ViewerContext = Annotated[WorkspaceContext, Depends(require_role(Role.VIEWER))]
+MemberContext = Annotated[WorkspaceContext, Depends(require_role(Role.MEMBER))]
 AdminContext = Annotated[WorkspaceContext, Depends(require_role(Role.ADMIN))]
 AdminWriteContext = Annotated[
     WorkspaceContext, Depends(require_role(Role.ADMIN, lock_workspace=True))

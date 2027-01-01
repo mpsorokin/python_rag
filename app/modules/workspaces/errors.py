@@ -8,7 +8,7 @@ class WorkspaceNotFoundError(AppError):
     code = "workspace_not_found"
 
     def __init__(self) -> None:
-        super().__init__("Пространство не найдено")
+        super().__init__("Workspace not found")
 
 
 class ForbiddenError(AppError):
@@ -16,7 +16,7 @@ class ForbiddenError(AppError):
     code = "insufficient_role"
 
     def __init__(self) -> None:
-        super().__init__("Недостаточно прав")
+        super().__init__("Insufficient permissions")
 
 
 class MemberNotFoundError(AppError):

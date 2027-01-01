@@ -41,7 +41,7 @@ class Settings(BaseSettings):
         if self.environment == "production" and self.jwt_secret.get_secret_value().startswith(
             "local-dev-only"
         ):
-            raise ValueError("Замените JWT_SECRET из .env.example")
+            raise ValueError("Replace the JWT_SECRET value from .env.example")
         return self
 
     @property

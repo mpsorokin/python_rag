@@ -31,7 +31,7 @@ async def create_workspace(
 ) -> WorkspaceResponse:
     workspace = Workspace(
         name=body.name,
-        settings=body.settings.model_dump(),
+        settings=body.settings.model_dump(mode="json"),
         embedding_model="text-embedding-3-small",
     )
     session.add(workspace)
@@ -75,7 +75,7 @@ async def update_workspace(
                 for error in exc.errors(include_input=False)
             ]
             raise RequestValidationError(errors) from exc
-        workspace.settings = settings.model_dump()
+        workspace.settings = settings.model_dump(mode="json")
     if "name" in body:
         workspace.name = body["name"]
     await session.commit()
@@ -94,9 +94,9 @@ async def add_member(
         raise ForbiddenError
     user = await user_by_email(session, body.email)
     if user is None:
-        raise MemberNotFoundError("Пользователь не зарегистрирован")
+        raise MemberNotFoundError("The user is not registered")
     if await session.get(WorkspaceMember, (ctx.workspace_id, user.id)) is not None:
-        raise AlreadyMemberError("Пользователь уже состоит в пространстве")
+        raise AlreadyMemberError("The user is already a member of the workspace")
     session.add(WorkspaceMember(workspace_id=ctx.workspace_id, user_id=user.id, role=body.role))
     await session.commit()
     return MemberResponse(user_id=user.id, email=user.email, role=body.role)
@@ -114,7 +114,7 @@ async def change_member(
         and role != Role.OWNER
         and await repository.count_owners(session, ctx) <= 1
     ):
-        raise LastOwnerError("В пространстве должен остаться хотя бы один владелец")
+        raise LastOwnerError("The workspace must keep at least one owner")
     if role is None:
         await session.delete(member)
     else:

@@ -6,12 +6,17 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /srv
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
+# Bundle the tokenizer vocabulary. Otherwise the first ingestion job downloads it.
+ENV TIKTOKEN_CACHE_DIR=/srv/.tiktoken
+RUN .venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
 FROM python:3.12-slim
 RUN useradd --system --uid 10001 --no-create-home app
 ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV TIKTOKEN_CACHE_DIR=/srv/.tiktoken
 WORKDIR /srv
 COPY --from=builder /srv/.venv .venv
+COPY --from=builder /srv/.tiktoken .tiktoken
 COPY app app
 COPY scripts scripts
 COPY alembic.ini .

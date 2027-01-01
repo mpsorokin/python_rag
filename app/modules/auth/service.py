@@ -31,7 +31,7 @@ async def register(session: AsyncSession, body: Registration) -> User:
     password_hash = await security.hash_password(body.password.get_secret_value())
     user = await repository.insert_user(session, body.email, password_hash)
     if user is None:
-        raise EmailInUseError("Email уже зарегистрирован")
+        raise EmailInUseError("Email is already registered")
     await session.commit()
     return user
 
@@ -61,7 +61,7 @@ async def login(
     password_hash = user.password_hash if user else dummy_hash
     valid = await security.verify_password(password_hash, body.password.get_secret_value())
     if not valid or user is None:
-        raise InvalidCredentialsError("Неверный email или пароль")
+        raise InvalidCredentialsError("Incorrect email or password")
     return await _issue_pair(
         session, secret, user.id, uuid4(), datetime.now(UTC) + security.REFRESH_TTL
     )
@@ -71,12 +71,12 @@ async def rotate(session: AsyncSession, token: str, secret: SecretStr) -> TokenP
     previous = await repository.lock_session(session, security.refresh_digest(token))
     now = datetime.now(UTC)
     if previous is None or previous.expires_at <= now:
-        raise InvalidRefreshError("Недействительный refresh-токен")
+        raise InvalidRefreshError("Invalid refresh token")
     if previous.revoked_at is not None:
         await repository.revoke_family(session, previous.family_id)
         # Persist revocation even though the request will fail.
         await session.commit()
-        raise InvalidRefreshError("Недействительный refresh-токен")
+        raise InvalidRefreshError("Invalid refresh token")
 
     previous.revoked_at = now
     await session.flush()

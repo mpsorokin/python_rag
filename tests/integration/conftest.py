@@ -1,15 +1,22 @@
 from collections.abc import AsyncIterator, Iterator
+from typing import TYPE_CHECKING, BinaryIO
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker
 
 from app.core.config import Settings
 from app.db.session import create_engine
 from app.main import create_app, lifespan
+from app.providers.storage.s3 import S3FileStorage, create_s3_client
+from app.rag.ingestion import IngestionService
 from tests.database import temporary_database
+
+if TYPE_CHECKING:
+    from types_aiobotocore_s3 import S3Client
 
 
 @pytest.fixture(scope="session")
@@ -35,13 +42,35 @@ async def connection(db_settings: Settings) -> AsyncIterator[AsyncConnection]:
         await engine.dispose()
 
 
+class TrackingStorage(S3FileStorage):
+    """Remember uploaded files, because rolling back the database does not remove them."""
+
+    def __init__(self, client: "S3Client", bucket: str) -> None:
+        super().__init__(client, bucket)
+        self.keys: list[str] = []
+
+    async def put(self, key: str, file: BinaryIO) -> None:
+        self.keys.append(key)
+        await super().put(key, file)
+
+
 @pytest.fixture
-async def client(db_settings: Settings, connection: AsyncConnection) -> AsyncIterator[AsyncClient]:
+async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterator[FastAPI]:
     app = create_app(db_settings)
-    async with lifespan(app):
+    async with lifespan(app), create_s3_client(db_settings) as s3:
         # A service commit only releases a savepoint inside the test transaction.
         app.state.session_factory = async_sessionmaker(
             connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
         )
-        async with AsyncClient(transport=ASGITransport(app), base_url="http://test/api/v1") as api:
-            yield api
+        storage = TrackingStorage(s3, db_settings.s3_bucket)
+        app.state.storage = storage
+        app.state.ingestion = IngestionService(app.state.session_factory, storage)
+        yield app
+        for key in storage.keys:
+            await S3FileStorage.delete_prefix(storage, key)
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test/api/v1") as api:
+        yield api

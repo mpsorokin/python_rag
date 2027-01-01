@@ -16,8 +16,10 @@ from app.core.middleware import RequestContextMiddleware
 from app.core.security import hash_password
 from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
+from app.modules.documents.router import router as document_router
 from app.modules.workspaces.router import router as workspace_router
-from app.providers.storage.s3 import create_s3_client
+from app.providers.storage.s3 import S3FileStorage, create_s3_client
+from app.rag.ingestion import IngestionService
 
 
 @asynccontextmanager
@@ -35,6 +37,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     try:
         async with create_s3_client(settings) as s3:
+            app.state.storage = S3FileStorage(s3, settings.s3_bucket)
+            app.state.ingestion = IngestionService(app.state.session_factory, app.state.storage)
 
             async def check_postgres() -> None:
                 async with engine.connect() as connection:
@@ -67,4 +71,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(workspace_router, prefix="/api/v1")
+    app.include_router(document_router, prefix="/api/v1")
     return app

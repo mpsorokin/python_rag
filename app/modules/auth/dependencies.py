@@ -33,7 +33,7 @@ async def current_user(
                 return user
     raise HTTPException(
         HTTPStatus.UNAUTHORIZED,
-        detail="Требуется действующий access-токен",
+        detail="A valid access token is required",
         headers={"WWW-Authenticate": "Bearer"},
     )
 

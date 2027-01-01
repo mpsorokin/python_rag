@@ -13,10 +13,13 @@ from pydantic import (
 
 from app.modules.auth.schemas import NormalizedEmail
 from app.modules.workspaces.models import Role, Workspace
+from app.rag.chunking.base import ChunkStrategy
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 ChunkSize = Annotated[int, Field(ge=1, le=8192)]
 ChunkOverlap = Annotated[int, Field(ge=0, le=8191)]
+# Strict models accept only enum members. Allow plain strings from JSON and the database.
+Strategy = Annotated[ChunkStrategy, Field(strict=False)]
 TopK = Annotated[int, Field(ge=1, le=100)]
 Temperature = Annotated[float, Field(ge=0, le=2)]
 SearchMode = Literal["vector", "keyword", "hybrid"]
@@ -25,6 +28,7 @@ SearchMode = Literal["vector", "keyword", "hybrid"]
 class WorkspaceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    chunk_strategy: Strategy = ChunkStrategy.STRUCTURE
     chunk_size: ChunkSize = 512
     chunk_overlap: ChunkOverlap = 64
     retrieval_top_k: TopK = 20
@@ -37,9 +41,9 @@ class WorkspaceSettings(BaseModel):
     @model_validator(mode="after")
     def check_limits(self) -> Self:
         if self.chunk_overlap >= self.chunk_size:
-            raise ValueError("chunk_overlap должен быть меньше chunk_size")
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
         if self.context_top_k > self.retrieval_top_k:
-            raise ValueError("context_top_k не может превышать retrieval_top_k")
+            raise ValueError("context_top_k cannot exceed retrieval_top_k")
         return self
 
 
@@ -52,6 +56,7 @@ class WorkspaceCreate(BaseModel):
 
 @with_config(ConfigDict(extra="forbid", strict=True))
 class SettingsPatch(TypedDict, total=False):
+    chunk_strategy: Strategy
     chunk_size: ChunkSize
     chunk_overlap: ChunkOverlap
     retrieval_top_k: TopK
