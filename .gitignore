@@ -1,0 +1,17 @@
+# Локальные материалы планирования
+/initial_commit.md
+/plan/
+
+# Секреты
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

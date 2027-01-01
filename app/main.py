@@ -1,0 +1,62 @@
+"""Фабрика приложения: uvicorn app.main:create_app --factory."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+
+from app.api import health
+from app.core.config import Settings, get_settings
+from app.core.exceptions import register_exception_handlers
+from app.core.logging import configure_logging
+from app.core.middleware import RequestContextMiddleware
+from app.db.session import create_engine
+from app.providers.storage.s3 import create_s3_client
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Создаёт клиентов внешних сервисов. Недоступность сервиса старту не мешает."""
+    settings: Settings = app.state.settings
+    engine = create_engine(settings)
+    redis = Redis(
+        host=settings.redis_host,
+        port=settings.redis_port,
+        password=settings.redis_password.get_secret_value(),
+        socket_connect_timeout=5,
+    )
+    try:
+        async with create_s3_client(settings) as s3:
+
+            async def check_postgres() -> None:
+                async with engine.connect() as connection:
+                    await connection.execute(text("SELECT 1"))
+
+            async def check_redis() -> None:
+                await redis.ping()
+
+            async def check_s3() -> None:
+                await s3.head_bucket(Bucket=settings.s3_bucket)
+
+            app.state.readiness_probe = health.ReadinessProbe(
+                {"postgres": check_postgres, "redis": check_redis, "s3": check_s3},
+                timeout_seconds=settings.readiness_timeout_seconds,
+            )
+            yield
+    finally:
+        await redis.aclose()
+        await engine.dispose()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
+
+    app = FastAPI(title="KnowledgeHub AI", version="0.1.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.add_middleware(RequestContextMiddleware)
+    register_exception_handlers(app)
+    app.include_router(health.router)
+    return app
