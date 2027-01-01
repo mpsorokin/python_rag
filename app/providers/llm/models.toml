@@ -1,0 +1,74 @@
+# Model IDs, capabilities and list prices in USD per million tokens, checked on 2027-01-01.
+# https://platform.minimax.io/docs/pricing/overview
+# https://developers.openai.com/api/docs/pricing
+# Capabilities describe the model on the selected endpoint, not the model in general.
+
+[MiniMax-M4]
+endpoint = "minimax-anthropic"
+supports_temperature = false
+supports_effort = true
+can_disable_thinking = false
+supports_json_object = false # Only through the OpenAI-compatible endpoint.
+context_window = 1_000_000
+max_output_tokens = 256_000
+usd_per_million = { input = "0.80", output = "3.10", cache_read = "0.05" }
+
+[MiniMax-M4-Highspeed] # Not available with an M Plan key.
+endpoint = "minimax-anthropic"
+supports_temperature = false
+supports_effort = true
+can_disable_thinking = false
+supports_json_object = false
+context_window = 1_000_000
+max_output_tokens = 256_000
+usd_per_million = { input = "1.60", output = "6.20", cache_read = "0.10" }
+
+["MiniMax-M3.1-Flash"]
+endpoint = "minimax-openai"
+supports_temperature = false
+supports_effort = true
+can_disable_thinking = false
+supports_json_object = false
+context_window = 1_000_000
+max_output_tokens = 512_000
+usd_per_million = { input = "0.15", output = "0.60", cache_read = "0.015" }
+
+[MiniMax-M3] # Price for prompts up to 512K tokens.
+endpoint = "minimax-anthropic"
+supports_temperature = false
+supports_effort = false
+can_disable_thinking = true
+supports_json_object = false
+context_window = 1_000_000
+max_output_tokens = 512_000
+usd_per_million = { input = "0.30", output = "1.20", cache_read = "0.06" }
+
+[DeepSeek-Flash] # Peak price. Off-peak hours cost half, so recorded costs are an upper bound.
+endpoint = "minimax-anthropic"
+supports_temperature = true
+supports_effort = true
+can_disable_thinking = true
+supports_json_object = false
+context_window = 1_000_000
+max_output_tokens = 384_000
+usd_per_million = { input = "0.30", output = "1.20", cache_read = "0.006" }
+
+[gpt-6-luna] # Price for prompts up to 272K tokens.
+endpoint = "openai"
+supports_temperature = false
+supports_effort = true
+can_disable_thinking = true
+supports_json_object = true
+context_window = 1_050_000
+max_output_tokens = 128_000
+usd_per_million = { input = "0.10", output = "0.50", cache_read = "0.01", cache_write = "0.125" }
+
+[fake] # Offline tests only.
+endpoint = "fake"
+supports_temperature = true
+supports_effort = true
+can_disable_thinking = true
+supports_json_object = true
+context_window = 1_000_000
+max_output_tokens = 100_000
+usd_per_million = { input = "0", output = "0", cache_read = "0" }

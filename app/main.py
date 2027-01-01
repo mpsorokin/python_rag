@@ -2,7 +2,7 @@
 
 import secrets
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
@@ -19,9 +19,12 @@ from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
 from app.modules.documents.router import router as document_router
 from app.modules.search.router import router as search_router
+from app.modules.usage.service import usage_recorder
 from app.modules.workspaces.router import router as workspace_router
+from app.providers.llm.factory import create_llm
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
+from app.rag.generation import LLMService
 from app.rag.ingestion import IngestionService
 
 
@@ -42,12 +45,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with (
             create_s3_client(settings) as s3,
             httpx.AsyncClient(timeout=settings.embedding_timeout_seconds) as client,
+            aclosing(create_llm(settings)) as llm,
         ):
             app.state.storage = S3FileStorage(s3, settings.s3_bucket)
             app.state.embeddings = create_embeddings(settings, client, app.state.session_factory)
             app.state.ingestion = IngestionService(
                 app.state.session_factory, app.state.storage, app.state.embeddings
             )
+
+            app.state.llm = LLMService(llm, usage_recorder(app.state.session_factory))
 
             async def check_postgres() -> None:
                 async with engine.connect() as connection:

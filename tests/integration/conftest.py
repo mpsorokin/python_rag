@@ -11,7 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker
 from app.core.config import Settings
 from app.db.session import create_engine
 from app.main import create_app, lifespan
+from app.modules.usage.service import usage_recorder
+from app.providers.llm.factory import create_llm
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
+from app.rag.generation import LLMService
 from app.rag.ingestion import IngestionService
 from tests.database import temporary_database
 
@@ -66,6 +69,9 @@ async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterat
         app.state.storage = storage
         app.state.ingestion = IngestionService(
             app.state.session_factory, storage, app.state.embeddings
+        )
+        app.state.llm = LLMService(
+            create_llm(db_settings), usage_recorder(app.state.session_factory)
         )
         yield app
         for key in storage.keys:

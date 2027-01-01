@@ -43,3 +43,12 @@ async def invite(
     )
     assert response.status_code == 201, response.text
     assert response.json() == {"user_id": member.id, "role": role, "email": member.email}
+
+
+async def upload(client: AsyncClient, path: str, content: str, name: str = "doc.txt") -> str:
+    response = await client.post(f"{path}/documents", files={"file": (name, content.encode())})
+    assert response.status_code == 202
+    doc_id: str = response.json()["id"]
+    status = (await client.get(f"/documents/{doc_id}/status")).json()
+    assert status["status"] == "ready", status
+    return doc_id

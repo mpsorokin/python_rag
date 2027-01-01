@@ -33,7 +33,11 @@ class WorkspaceSettings(BaseModel):
     chunk_overlap: ChunkOverlap = 64
     retrieval_top_k: TopK = 20
     context_top_k: TopK = 5
-    temperature: Temperature = Field(default=0.1, description="Не применяется для MiniMax-M4")
+    temperature: Temperature = Field(
+        default=0.1,
+        description="Применяется, только если модель ответов её поддерживает. "
+        "У моделей MiniMax температура зафиксирована",
+    )
     search_mode: SearchMode = "hybrid"
     reranking_enabled: bool = True
     citations_required: bool = True

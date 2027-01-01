@@ -19,7 +19,7 @@ async def create_document(
     session: AsyncSession,
     storage: FileStorage,
     ctx: WorkspaceContext,
-    user_id: UUID,
+    user_id: UUID | None,
     upload: IncomingFile,
 ) -> tuple[DocumentResponse, UUID]:
     """Store the file, then register it. Returns the document and its ingestion job."""

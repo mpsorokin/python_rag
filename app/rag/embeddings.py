@@ -2,7 +2,7 @@
 
 import asyncio
 import random
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.modules.usage.models import LLMUsage
+from app.modules.usage.service import UsageRecorder, usage_recorder
 from app.providers.embeddings.base import (
     EmbeddingBatch,
     EmbeddingError,
@@ -51,7 +52,7 @@ class EmbeddingService:
         self,
         provider: EmbeddingProvider,
         cache: EmbeddingCache,
-        record: Callable[[LLMUsage], Awaitable[None]],
+        record: UsageRecorder,
         *,
         concurrency: int = 4,
         batch_tokens: int = 32_000,
@@ -181,15 +182,10 @@ class EmbeddingService:
 def create_embeddings(
     settings: Settings, client: httpx.AsyncClient, sessions: async_sessionmaker[AsyncSession]
 ) -> EmbeddingService:
-    async def record(usage: LLMUsage) -> None:
-        # Keep billed calls even if a later batch or publication fails.
-        async with sessions.begin() as session:
-            session.add(usage)
-
     return EmbeddingService(
         create_provider(settings, client),
         MemoryEmbeddingCache(),
-        record,
+        usage_recorder(sessions),
         concurrency=settings.embedding_concurrency,
         batch_tokens=settings.embedding_batch_tokens,
         timeout=settings.embedding_timeout_seconds,

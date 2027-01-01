@@ -20,7 +20,7 @@ from app.rag.embeddings import create_embeddings
 from app.rag.ingestion import IngestionService
 from app.rag.reindex import reindex_workspace
 from tests.files import make_pdf
-from tests.integration.helpers import create_workspace, invite, sign_up
+from tests.integration.helpers import create_workspace, invite, sign_up, upload
 
 pytestmark = pytest.mark.integration
 
@@ -30,15 +30,6 @@ async def path(client: AsyncClient) -> str:
     owner = await sign_up(client)
     client.headers.update(owner.headers)
     return await create_workspace(client, owner)
-
-
-async def upload(client: AsyncClient, path: str, content: str, name: str = "doc.txt") -> str:
-    response = await client.post(f"{path}/documents", files={"file": (name, content.encode())})
-    assert response.status_code == 202
-    doc_id: str = response.json()["id"]
-    status = (await client.get(f"/documents/{doc_id}/status")).json()
-    assert status["status"] == "ready", status
-    return doc_id
 
 
 async def search(client: AsyncClient, path: str, query: str, **args: Any) -> list[dict[str, Any]]:

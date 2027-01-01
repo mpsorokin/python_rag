@@ -1,0 +1,60 @@
+"""Build providers from the model catalogue and the configured keys."""
+
+import logging
+import tomllib
+from functools import lru_cache
+from pathlib import Path
+
+from app.core.config import Settings
+from app.providers.llm.adapters import AnthropicCompatibleProvider, OpenAICompatibleProvider
+from app.providers.llm.base import LLMProvider, ModelCapabilities
+from app.providers.llm.fake import FakeLLMProvider
+from app.providers.llm.fallback import FallbackLLMProvider
+
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def load_models() -> dict[str, ModelCapabilities]:
+    raw = tomllib.loads(Path(__file__).with_name("models.toml").read_text(encoding="utf-8"))
+    return {name: ModelCapabilities(name=name, **values) for name, values in raw.items()}
+
+
+def create_provider(settings: Settings, name: str) -> LLMProvider | None:
+    """Return None if the model's provider has no API key."""
+    model = load_models().get(name)
+    if model is None:
+        raise ValueError(f"Unknown LLM model {name!r}. Describe it in models.toml")
+    if model.endpoint == "fake":
+        if settings.environment == "production":
+            raise ValueError("The fake LLM provider is for testing only")
+        return FakeLLMProvider(model)
+    key = settings.openai_api_key if model.endpoint == "openai" else settings.minimax_api_key
+    if not key.get_secret_value().strip():
+        return None
+    timeout = settings.llm_timeout_seconds
+    match model.endpoint:
+        case "minimax-anthropic":
+            url = settings.minimax_anthropic_base_url
+            return AnthropicCompatibleProvider(model, key, url, timeout=timeout)
+        case "minimax-openai":
+            url = settings.minimax_openai_base_url
+            return OpenAICompatibleProvider(model, key, url, timeout=timeout)
+        case "openai":
+            url = settings.openai_base_url
+            return OpenAICompatibleProvider(model, key, url, timeout=timeout)
+
+
+def create_llm(settings: Settings) -> FallbackLLMProvider:
+    """The answer model followed by every fallback whose provider has a key."""
+    fallbacks = [name.strip() for name in settings.llm_fallback_models.split(",")]
+    providers: list[LLMProvider] = []
+    for name in dict.fromkeys([settings.llm_answer_model, *filter(None, fallbacks)]):
+        provider = create_provider(settings, name)
+        if provider is not None:
+            providers.append(provider)
+        elif name == settings.llm_answer_model and settings.environment == "production":
+            raise ValueError("The selected answer model requires an API key")
+        else:
+            logger.warning("llm_model_without_key", extra={"model": name})
+    return FallbackLLMProvider(providers, timeout=settings.llm_timeout_seconds)

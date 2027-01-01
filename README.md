@@ -2,7 +2,7 @@
 
 A question answering service for corporate documentation: users upload documents to their workspace and get answers with links to the sources.
 
-Users can register, manage workspace access, upload documents and search their contents by meaning. Answer generation is still in development.
+Users can register, manage workspace access, upload documents, search their contents by meaning and ask questions. Every answer cites passages that the backend has checked against the retrieved context, or the service says that the documents do not contain the answer.
 
 ## Getting started
 
@@ -10,7 +10,7 @@ Docker is required.
 
 ```bash
 cp .env.example .env
-# Configure one embedding provider in .env before indexing documents.
+# Configure an embedding provider and MINIMAX_API_KEY in .env first.
 docker compose up -d --build --wait api
 ```
 
@@ -32,6 +32,12 @@ If a port is taken, change `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` or `S3_PORT
 **Cloud providers receive document chunks and search queries.** Only upload text approved for that provider. See [data handling](docs/security.md). A MiniMax key cannot be used for either embedding API. Without the selected key, development servers still start, indexing fails at the embedding stage and searches return `503`. Production rejects missing keys and `fake`.
 
 Both providers return 1024 coordinates. Each successful API batch records actual tokens, latency and estimated USD cost at list prices in `llm_usage`. The process caches up to 512 embeddings for 24 hours, separated by workspace, model and input type. Query keys also include the index version. Cached results and test hashes incur no provider calls.
+
+### Answer models
+
+`MiniMax-M4` writes the answers by default and needs `MINIMAX_API_KEY`. If it is unavailable, rate limited or out of balance, the next model from `LLM_FALLBACK_MODELS` answers instead. `MiniMax-M3.1-Flash` shares the MiniMax key, so it only covers a failure of one model. `gpt-6-luna` covers a failure of the whole platform and joins the chain when `OPENAI_API_KEY` is set. Requests that the model itself rejects are not passed on.
+
+Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
 
 ## First login and workspace
 
@@ -99,7 +105,7 @@ Any workspace member can send a query to `POST /workspaces/{workspace_id}/search
 {"query":"How do I renew an access token?","top_k":5,"filters":{"filename":"guide.pdf"}}
 ```
 
-Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`. Both endpoints currently use vector search regardless of the future hybrid search setting.
+Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`. All search endpoints currently use vector search regardless of the future hybrid search setting.
 
 Send the same request to `POST /workspaces/{workspace_id}/retrieve` for the effective model, `top_k`, stage durations in `timings_ms` and the `exact_fallback` flag. If filtering yields fewer than `top_k` rows, the retriever repeats the query with exact ordering over eligible chunks. See the [pgvector measurements and query plans](docs/benchmarks/vector-index.md).
 
@@ -113,6 +119,44 @@ docker compose up -d --wait api
 ```
 
 The operator command reads published files from storage, reuses their chunk settings and may incur API charges. It stages new versions, then updates every pointer, the model and the index version in one transaction. Failure leaves the previous versions in place. A running API configured for a different model returns `409 embedding_model_mismatch` on search. Restart it with the matching configuration. For a single document on the same model, use `POST /documents/{document_id}/reindex` instead.
+
+## Questions and answers
+
+Any workspace member can ask a question with `POST /workspaces/{workspace_id}/ask`. The optional `filters` work as in search.
+
+```json
+{"question": "How long is an access token valid?"}
+```
+
+```json
+{
+  "answer": "An access token is valid for 15 minutes [1].",
+  "status": "answered",
+  "sources": [
+    {
+      "source_id": 1,
+      "document_id": "…",
+      "filename": "authentication.md",
+      "section": "Orbita Authentication Service > Access tokens",
+      "page": null,
+      "chunk_id": "…",
+      "excerpt": "Access tokens are JWTs signed with EdDSA. An access token is valid for 15 minutes…"
+    }
+  ],
+  "usage": {"input_tokens": 1850, "output_tokens": 210},
+  "latency_ms": 1420
+}
+```
+
+| `status` | Meaning |
+|---|---|
+| `answered` | `sources` lists the passages cited in the text. Numbers can have gaps |
+| `insufficient_context` | Nothing was found, the passages do not contain the answer, or the model cited no real source. `sources` is empty |
+| `incomplete` | The answer hit the output limit and stops early |
+
+Citations of passages that were not in the context are removed. This proves that a cited passage exists and was shown to the model, not that it supports the statement. With `citations_required` turned off in the workspace settings, answers without citations are returned too.
+
+One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history, 8,000 for documents, 1,000 for the question and 3,000 for the answer. Reasoning has a separate reserve. Change the limits with the `TOKEN_BUDGET__*` variables. Conversation history is not used yet. A longer question returns `422 question_too_long`.
 
 ## Development
 
@@ -132,6 +176,8 @@ Run the checks with these commands:
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest                        # Requires PostgreSQL, Redis and S3
 uv run pytest -m "not integration"   # Runs without external services
+uv run python -m scripts.quick_eval  # Recall@5 and MRR on 20 questions, calls the embedding API
+uv run python -m benchmarks.llm_models --rpm 20  # Compares answer models, calls MiniMax
 uv run pre-commit install            # Run checks before each commit
 ```
 

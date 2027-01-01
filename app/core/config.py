@@ -3,15 +3,39 @@
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
+
+# "none" turns reasoning off where the model allows it.
+Effort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
+
+class TokenBudget(BaseModel):
+    """Limits for one request. Reasoning is reserved on top of the answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    system: int = Field(default=1_000, ge=1)
+    history: int = Field(default=3_000, ge=0)
+    documents: int = Field(default=8_000, ge=200)
+    question: int = Field(default=1_000, ge=1)
+    answer: int = Field(default=3_000, ge=1)
+    reasoning: int = Field(default=4_000, ge=0)
+
+    @property
+    def total(self) -> int:
+        return self.system + self.history + self.documents + self.question + self.answer
 
 
 class Settings(BaseSettings):
     # Ignore variables used only by Docker Compose.
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_nested_delimiter="__",
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
     environment: Literal["development", "test", "production"] = "development"
@@ -40,6 +64,17 @@ class Settings(BaseSettings):
     embedding_concurrency: int = Field(default=4, ge=1, le=32)
     embedding_batch_tokens: int = Field(default=32_000, ge=1, le=300_000)
     embedding_timeout_seconds: float = Field(default=20, gt=0)
+
+    minimax_api_key: SecretStr = SecretStr("")
+    minimax_anthropic_base_url: str = "https://api.minimax.io/anthropic"
+    minimax_openai_base_url: str = "https://api.minimax.io/v1"
+    openai_base_url: str = "https://api.openai.com/v1"
+    # Model IDs refer to app/providers/llm/models.toml.
+    llm_answer_model: str = "MiniMax-M4"
+    llm_answer_effort: Effort = "low"
+    llm_fallback_models: str = "MiniMax-M3.1-Flash,gpt-6-luna"
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    token_budget: TokenBudget = TokenBudget()
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
 

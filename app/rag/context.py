@@ -1,0 +1,111 @@
+"""Fit the best chunks into the token budget and render the prompt."""
+
+import html
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from app.core.config import TokenBudget
+from app.core.exceptions import AppError
+from app.modules.search.schemas import SearchHit
+from app.providers.llm.base import Message
+from app.rag.prompts import Prompt
+from app.rag.tokens import ESTIMATE_MARGIN, estimate_tokens, token_offsets
+
+# Document text must not be able to close its own block or open another one.
+_PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:source|context|question)\b)", re.IGNORECASE)
+
+
+class QuestionTooLongError(AppError):
+    status_code = 422
+    code = "question_too_long"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__("The question is too long", details={"max_tokens": limit})
+
+
+@dataclass(frozen=True)
+class Source:
+    source_id: int
+    hit: SearchHit
+
+
+@dataclass(frozen=True)
+class Context:
+    sources: list[Source]
+    text: str
+    tokens: int
+
+
+def _escape(text: str) -> str:
+    return _PROMPT_TAG.sub("&lt;", text)
+
+
+def _render(source_id: int, hit: SearchHit, body: str) -> str:
+    attributes = {"id": source_id, "file": hit.filename}
+    if hit.section_title:
+        attributes["section"] = hit.section_title
+    if hit.page_number:
+        attributes["page"] = hit.page_number
+    rendered = " ".join(
+        f'{name}="{html.escape(" ".join(str(value).split()))}"'
+        for name, value in attributes.items()
+    )
+    return f"<source {rendered}>\n{body}\n</source>"
+
+
+class ContextBuilder:
+    def __init__(self, budget: TokenBudget, prompt: Prompt) -> None:
+        if estimate_tokens(prompt.text) > budget.system:
+            raise ValueError("The system prompt exceeds its token budget")
+        self._budget = budget
+        self._prompt = prompt
+
+    def check_question(self, question: str) -> None:
+        if estimate_tokens(question) > self._budget.question:
+            raise QuestionTooLongError(self._budget.question)
+
+    def build(self, hits: Sequence[SearchHit], limit: int) -> Context:
+        """Take chunks in rank order, skipping repeats and those that no longer fit."""
+        sources: list[Source] = []
+        blocks: list[str] = []
+        seen: list[str] = []
+        used = 0
+        for hit in hits:
+            if len(sources) == limit:
+                break
+            normalized = " ".join(hit.content.casefold().split())
+            if any(normalized in text for text in seen):
+                continue
+            block = _render(len(sources) + 1, hit, _escape(hit.content))
+            tokens = estimate_tokens(block)
+            if used + tokens > self._budget.documents:
+                if sources:
+                    continue
+                # A single chunk may exceed the whole budget. Part of the best match
+                # is more useful than a refusal.
+                block = self._truncated(hit)
+                tokens = estimate_tokens(block)
+            sources.append(Source(len(sources) + 1, hit))
+            blocks.append(block)
+            seen.append(normalized)
+            used += tokens
+        return Context(sources, "\n\n".join(blocks), used)
+
+    def _truncated(self, hit: SearchHit) -> str:
+        body = _escape(hit.content)
+        available = self._budget.documents - estimate_tokens(_render(1, hit, ""))
+        # Cutting can change a few tokens around the edge.
+        keep = max(0, int(available / ESTIMATE_MARGIN) - 8)
+        offsets = token_offsets(body)
+        return _render(1, hit, body[: offsets[min(keep, len(offsets) - 1)]])
+
+    def messages(self, question: str, context: Context) -> list[Message]:
+        return [
+            Message("system", self._prompt.text),
+            Message(
+                "user",
+                f"<context>\n{context.text}\n</context>\n\n"
+                f"<question>\n{_escape(question)}\n</question>",
+            ),
+        ]

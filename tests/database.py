@@ -32,6 +32,9 @@ def temporary_database(*, template: str | None = None) -> Iterator[Settings]:
         postgres_db=name,
         jwt_secret=secrets.token_urlsafe(48),
         embedding_provider="fake",
+        # Never spend money on tests, even if .env holds a real key.
+        llm_answer_model="fake",
+        llm_fallback_models="",
     )
     create = f"CREATE DATABASE {name}"
     if template:

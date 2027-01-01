@@ -1,5 +1,6 @@
 """One tokenizer measures every chunk, whatever embedding model is used."""
 
+import math
 from functools import lru_cache
 
 import tiktoken
@@ -17,6 +18,14 @@ def encode(text: str) -> list[int]:
 
 def count_tokens(text: str) -> int:
     return len(encode(text))
+
+
+# Language models use their own tokenizers, so prompt sizes are estimated with a margin.
+ESTIMATE_MARGIN = 1.1
+
+
+def estimate_tokens(text: str) -> int:
+    return math.ceil(count_tokens(text) * ESTIMATE_MARGIN)
 
 
 def token_offsets(text: str) -> list[int]:

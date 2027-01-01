@@ -1,4 +1,5 @@
 import json
+from enum import StrEnum
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -25,10 +26,13 @@ class SearchFilters(BaseModel):
         return value
 
 
+Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32_768)]
+
+
 class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32_768)]
+    query: Query
     top_k: TopK | None = Field(default=None, strict=True)
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
@@ -62,3 +66,39 @@ class RetrievalResponse(SearchResponse):
     top_k: int
     exact_fallback: bool
     timings_ms: StageTimings
+
+
+class AnswerStatus(StrEnum):
+    ANSWERED = "answered"
+    INSUFFICIENT_CONTEXT = "insufficient_context"
+    INCOMPLETE = "incomplete"
+
+
+class AskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: Query
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+
+
+class AnswerSource(BaseModel):
+    source_id: int = Field(description="Номер ссылки [n] в тексте ответа")
+    document_id: UUID
+    filename: str
+    section: str | None
+    page: int | None
+    chunk_id: UUID
+    excerpt: str
+
+
+class AnswerUsage(BaseModel):
+    input_tokens: int = Field(description="Включая токены из кеша провайдера")
+    output_tokens: int = Field(description="Включая рассуждение модели")
+
+
+class AskResponse(BaseModel):
+    answer: str
+    status: AnswerStatus = Field(description="incomplete: ответ обрезан по лимиту токенов")
+    sources: list[AnswerSource] = Field(description="Только источники, на которые ссылается ответ")
+    usage: AnswerUsage
+    latency_ms: int
