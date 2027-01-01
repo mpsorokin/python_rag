@@ -1,4 +1,4 @@
-"""Создаёт bucket, если его нет. Повторный запуск безопасен."""
+"""Create the storage bucket if missing. Safe to run repeatedly."""
 
 import asyncio
 import logging

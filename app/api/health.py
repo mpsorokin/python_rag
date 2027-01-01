@@ -1,4 +1,4 @@
-"""Проверки состояния для оркестратора. Без префикса /api/v1."""
+"""Health probes for the orchestrator, outside /api/v1."""
 
 import asyncio
 import logging
@@ -35,7 +35,7 @@ class ReadinessProbe:
             async with asyncio.timeout(self._timeout_seconds):
                 await check()
         except Exception as exc:
-            # Причина только в логах: эндпоинт открыт без аутентификации.
+            # Keep diagnostics in logs because this endpoint is public.
             logger.warning(
                 "readiness_check_failed",
                 extra={"dependency": name, "error_type": type(exc).__name__},
@@ -52,7 +52,7 @@ class ReadinessProbe:
 
 def get_readiness_probe(request: Request) -> ReadinessProbe:
     probe = request.app.state.readiness_probe
-    assert isinstance(probe, ReadinessProbe)  # noqa: S101 - создаётся в lifespan
+    assert isinstance(probe, ReadinessProbe)  # noqa: S101 - initialized during lifespan
     return probe
 
 

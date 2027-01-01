@@ -32,8 +32,12 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: cp .env.example .env
       - run: uv sync --locked
-      # Те же сервисы и версии, что и локально.
+      # Use the same services and versions as local development.
       - run: docker compose up -d --wait postgres redis s3
+      - run: uv run alembic upgrade head
+      - run: uv run alembic downgrade base
+      - run: uv run alembic upgrade head
+      - run: uv run alembic check
       - run: uv run python -m scripts.init_storage
       - run: uv run pytest
       - if: failure()

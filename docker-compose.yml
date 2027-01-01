@@ -6,6 +6,7 @@ x-app: &app
   environment:
     ENVIRONMENT: ${ENVIRONMENT:-development}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    JWT_SECRET: ${JWT_SECRET:?}
     POSTGRES_HOST: postgres
     POSTGRES_PORT: 5432
     POSTGRES_USER: ${POSTGRES_USER:?}
@@ -29,10 +30,10 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      # Начиная с PostgreSQL 18 данные лежат в подкаталоге с номером версии.
+      # PostgreSQL 18 stores data under a version-specific subdirectory.
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      # -h: во время инициализации сервер слушает только сокет и ещё не готов.
+      # Probe TCP because the local socket is available before initialization finishes.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 2s
       timeout: 3s
@@ -71,8 +72,10 @@ services:
 
   init:
     <<: *app
-    command: ["python", "-m", "scripts.init_storage"]
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.init_storage"]
     depends_on:
+      postgres:
+        condition: service_healthy
       s3:
         condition: service_healthy
 

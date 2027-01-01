@@ -1,0 +1,109 @@
+from datetime import datetime
+from typing import Annotated, Literal, Self, TypedDict
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+    with_config,
+)
+
+from app.modules.auth.schemas import NormalizedEmail
+from app.modules.workspaces.models import Role, Workspace
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+ChunkSize = Annotated[int, Field(ge=1, le=8192)]
+ChunkOverlap = Annotated[int, Field(ge=0, le=8191)]
+TopK = Annotated[int, Field(ge=1, le=100)]
+Temperature = Annotated[float, Field(ge=0, le=2)]
+SearchMode = Literal["vector", "keyword", "hybrid"]
+
+
+class WorkspaceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chunk_size: ChunkSize = 512
+    chunk_overlap: ChunkOverlap = 64
+    retrieval_top_k: TopK = 20
+    context_top_k: TopK = 5
+    temperature: Temperature = Field(default=0.1, description="Не применяется для MiniMax-M4")
+    search_mode: SearchMode = "hybrid"
+    reranking_enabled: bool = True
+    citations_required: bool = True
+
+    @model_validator(mode="after")
+    def check_limits(self) -> Self:
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap должен быть меньше chunk_size")
+        if self.context_top_k > self.retrieval_top_k:
+            raise ValueError("context_top_k не может превышать retrieval_top_k")
+        return self
+
+
+class WorkspaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Name
+    settings: WorkspaceSettings = Field(default_factory=WorkspaceSettings)
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class SettingsPatch(TypedDict, total=False):
+    chunk_size: ChunkSize
+    chunk_overlap: ChunkOverlap
+    retrieval_top_k: TopK
+    context_top_k: TopK
+    temperature: Temperature
+    search_mode: SearchMode
+    reranking_enabled: bool
+    citations_required: bool
+
+
+@with_config(ConfigDict(extra="forbid"))
+class WorkspacePatch(TypedDict, total=False):
+    name: Name
+    settings: SettingsPatch
+
+
+class WorkspaceResponse(BaseModel):
+    id: UUID
+    name: str
+    settings: WorkspaceSettings
+    embedding_model: str
+    index_version: int
+    created_at: datetime
+    role: Role
+
+    @classmethod
+    def from_workspace(cls, workspace: Workspace, role: Role) -> Self:
+        return cls(
+            id=workspace.id,
+            name=workspace.name,
+            settings=WorkspaceSettings.model_validate(workspace.settings),
+            embedding_model=workspace.embedding_model,
+            index_version=workspace.index_version,
+            created_at=workspace.created_at,
+            role=role,
+        )
+
+
+class MemberCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: NormalizedEmail
+    role: Role = Role.VIEWER
+
+
+class MemberPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
+
+
+class MemberResponse(BaseModel):
+    user_id: UUID
+    email: str
+    role: Role

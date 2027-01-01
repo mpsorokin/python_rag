@@ -8,7 +8,7 @@ from app.core.config import Settings
 
 @pytest.fixture(autouse=True)
 def restore_logging() -> Iterator[None]:
-    """create_app() перенастраивает корневой логгер, возвращаем его для других тестов."""
+    """Restore the root logger after create_app() reconfigures it."""
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     yield
@@ -17,10 +17,11 @@ def restore_logging() -> Iterator[None]:
 
 @pytest.fixture
 def fake_settings() -> Settings:
-    """Настройки без .env и без рабочих адресов."""
+    """Use unreachable hosts and ignore .env."""
     return Settings(
         _env_file=None,
         environment="test",
+        jwt_secret="test-only-secret-for-signing-access-tokens",
         postgres_host="postgres.invalid",
         postgres_user="user",
         postgres_password="pg-secret-value",

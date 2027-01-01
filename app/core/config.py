@@ -1,19 +1,22 @@
-"""Настройки приложения из переменных окружения и файла .env."""
+"""Application settings from the environment and .env."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
-    # extra="ignore": в .env лежат и переменные для docker compose.
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Ignore variables used only by Docker Compose.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    jwt_secret: SecretStr = Field(min_length=32)
 
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
@@ -33,9 +36,17 @@ class Settings(BaseSettings):
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
 
+    @model_validator(mode="after")
+    def check_jwt_secret(self) -> Self:
+        if self.environment == "production" and self.jwt_secret.get_secret_value().startswith(
+            "local-dev-only"
+        ):
+            raise ValueError("Замените JWT_SECRET из .env.example")
+        return self
+
     @property
     def database_url(self) -> URL:
-        """URL скрывает пароль при выводе через str() и repr()."""
+        """SQLAlchemy masks the password in str() and repr()."""
         return URL.create(
             "postgresql+asyncpg",
             username=self.postgres_user,

@@ -14,6 +14,8 @@ WORKDIR /srv
 COPY --from=builder /srv/.venv .venv
 COPY app app
 COPY scripts scripts
+COPY alembic.ini .
+COPY migrations migrations
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
