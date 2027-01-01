@@ -158,6 +158,8 @@ Citations of passages that were not in the context are removed. This proves that
 
 One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history, 8,000 for documents, 1,000 for the question and 3,000 for the answer. Reasoning has a separate reserve. Change the limits with the `TOKEN_BUDGET__*` variables. Conversation history is not used yet. A longer question returns `422 question_too_long`.
 
+See the [comparison of answer models](docs/benchmarks/answer-models.md).
+
 ## Development
 
 [uv](https://docs.astral.sh/uv/) is required. It installs Python 3.12 automatically.

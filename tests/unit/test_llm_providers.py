@@ -168,6 +168,7 @@ def failure(status: int, message: str, **error: Any) -> httpx2.Response:
         (failure(401, "login fail"), LLMAccountError),
         (failure(500, "high load (2064)"), LLMUnavailableError),
         (failure(529, "overloaded"), LLMUnavailableError),
+        (failure(400, "invalid params, unknown model 'x' (2013)"), LLMAccountError),
         (failure(400, "unknown parameter (2013)"), LLMRequestError),
         (failure(400, "context window exceeds limit (2013)"), LLMContextLengthError),
         (failure(400, "input content flagged (1026)"), LLMRefusalError),

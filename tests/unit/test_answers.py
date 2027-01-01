@@ -97,6 +97,8 @@ def test_citations_outside_the_context_are_removed(
     [
         ("INSUFFICIENT_CONTEXT В документах нет цены.", True, "В документах нет цены."),
         ("\n**INSUFFICIENT_CONTEXT**: no price", True, "no price"),
+        ("INSUFFICIENT_CONTEXT, no price", True, "no price"),
+        ("INSUFFICIENT_CONTEXT — no price", True, "no price"),
         ("INSUFFICIENT_CONTEXT", True, ""),
         ("The price is 5 [1]. INSUFFICIENT_CONTEXT", False, "The price is 5 [1]."),
         ("Insufficient context is a status [1].", False, "Insufficient context is a status [1]."),

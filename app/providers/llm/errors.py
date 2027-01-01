@@ -83,7 +83,7 @@ _MINIMAX_CODES: dict[int, type[LLMError]] = {
     **dict.fromkeys((1002, 1039, 1041, 1045, 2045, 2046, 2047, 2062), LLMRateLimitError),
     **dict.fromkeys((1000, 1024, 1033, 2064), LLMUnavailableError),
     **dict.fromkeys((1001, 2066), LLMTimeoutError),
-    **dict.fromkeys((1004, 1008, 2049, 2053, 2056, 2061, 2067, 2068, 2069), LLMAccountError),
+    **dict.fromkeys((1004, 1008, 2049, 2022, 2053, 2056, 2061, 2067, 2068, 2069), LLMAccountError),
     **dict.fromkeys((1026, 1027, 1046), LLMRefusalError),
 }
 _STATUSES: dict[int, type[LLMError]] = {
@@ -102,6 +102,8 @@ _STREAM_TYPES: dict[str, type[LLMError]] = {
     "invalid_request_error": LLMRequestError,
 }
 _CODE_IN_MESSAGE = re.compile(r"\((\d{4})\)\s*$")
+# A model outside the M Plan is reported as invalid parameters (2013), not as 2061.
+_UNKNOWN_MODEL = re.compile(r"\bunknown model\b", re.IGNORECASE)
 _CONTEXT_LENGTH = re.compile(r"context[ _](?:length|window)|prompt is too long", re.IGNORECASE)
 
 
@@ -118,7 +120,7 @@ def classify_error(
         code = match[1]
     if code is not None and str(code).isdecimal() and int(code) in _MINIMAX_CODES:
         error = _MINIMAX_CODES[int(code)]
-    elif code == "insufficient_quota":
+    elif code == "insufficient_quota" or _UNKNOWN_MODEL.search(message):
         error = LLMAccountError
     elif code == "context_length_exceeded" or _CONTEXT_LENGTH.search(message):
         error = LLMContextLengthError

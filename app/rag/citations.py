@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 REFUSAL_MARKER = "INSUFFICIENT_CONTEXT"
 
-_LEADING_MARKER = re.compile(rf"^[\s*_`]*{REFUSAL_MARKER}[\s*_`:.\-]*")
+_LEADING_MARKER = re.compile(rf"^[\s*_`]*{REFUSAL_MARKER}[\s*_`:;,.\-–—]*")
 # Brackets inside code are indexes, not citations. Models also write lists such as [1, 2].
 _CITATION = re.compile(
     r"(?P<code>```.*?(?:```|\Z)|`[^`\n]+`)"

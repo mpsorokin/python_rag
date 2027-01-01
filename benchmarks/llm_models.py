@@ -111,7 +111,16 @@ def select_context(question: EvalQuestion, chunks: list[SearchHit]) -> list[Sear
     return selected
 
 
+def is_russian(text: str) -> bool:
+    """By the prevailing script, because Russian answers quote English names."""
+    cyrillic = len(re.findall(r"[а-яё]", text, re.IGNORECASE))
+    return cyrillic > len(re.findall(r"[a-z]", text, re.IGNORECASE))
+
+
 def is_correct(question: EvalQuestion, text: str, refused: bool, cited: list[SearchHit]) -> bool:
+    # An empty refusal is replaced by a fixed sentence, so it has no language of its own.
+    if text and is_russian(text) != is_russian(question.question):
+        return False
     if not question.answerable:
         return refused
     # Numbers may be written as 1500, 1,500 or 1 500.
