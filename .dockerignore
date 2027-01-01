@@ -3,4 +3,6 @@
 !uv.lock
 !app
 !scripts
+!alembic.ini
+!migrations
 **/__pycache__

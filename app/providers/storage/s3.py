@@ -1,4 +1,4 @@
-"""Клиент S3-совместимого хранилища."""
+"""Client for S3-compatible storage."""
 
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING
@@ -21,7 +21,7 @@ def create_s3_client(settings: Settings) -> "AbstractAsyncContextManager[S3Clien
     return session.client(
         "s3",
         endpoint_url=settings.s3_endpoint_url,
-        # path: у локального хранилища нет поддомена для каждого bucket.
+        # Local storage has no per-bucket subdomains.
         config=AioConfig(
             s3={"addressing_style": "path"},
             connect_timeout=5,

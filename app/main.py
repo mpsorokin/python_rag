@@ -1,5 +1,6 @@
-"""Фабрика приложения: uvicorn app.main:create_app --factory."""
+"""Application factory for uvicorn app.main:create_app --factory."""
 
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -12,15 +13,20 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
-from app.db.session import create_engine
+from app.core.security import hash_password
+from app.db.session import create_engine, create_session_factory
+from app.modules.auth.router import router as auth_router
+from app.modules.workspaces.router import router as workspace_router
 from app.providers.storage.s3 import create_s3_client
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Создаёт клиентов внешних сервисов. Недоступность сервиса старту не мешает."""
+    """Create clients without requiring external services to be reachable at startup."""
     settings: Settings = app.state.settings
+    app.state.dummy_password_hash = await hash_password(secrets.token_urlsafe(32))
     engine = create_engine(settings)
+    app.state.session_factory = create_session_factory(engine)
     redis = Redis(
         host=settings.redis_host,
         port=settings.redis_port,
@@ -59,4 +65,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(workspace_router, prefix="/api/v1")
     return app

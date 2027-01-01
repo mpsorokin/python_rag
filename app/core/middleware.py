@@ -1,4 +1,4 @@
-"""Идентификаторы запроса, лог запроса и ответ на необработанные ошибки."""
+"""Request IDs, access logs and unhandled errors."""
 
 import logging
 import re
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-ID"
 CORRELATION_ID_HEADER = "X-Correlation-ID"
-# Чужое значение попадает в логи и заголовки, поэтому формат ограничен.
+# Restrict client-supplied values before including them in logs and headers.
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -25,7 +25,7 @@ def _accept_id(value: str | None) -> str | None:
 
 
 class RequestContextMiddleware:
-    """Чистый ASGI: BaseHTTPMiddleware мешает streaming и отслеживанию разрыва соединения."""
+    """Use plain ASGI to preserve streaming and disconnect detection."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -58,7 +58,7 @@ class RequestContextMiddleware:
         except Exception:
             logger.exception("unhandled_exception")
             if status_code is not None:
-                # Ответ уже начат, изменить статус нельзя: пусть сервер оборвёт соединение.
+                # Headers are on the wire. Let the server close the connection.
                 raise
             response = error_response(
                 HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Внутренняя ошибка сервера"

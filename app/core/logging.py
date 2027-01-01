@@ -1,4 +1,4 @@
-"""Структурированные логи в JSON с идентификаторами запроса."""
+"""Structured JSON logging with request and correlation IDs."""
 
 import json
 import logging
@@ -10,9 +10,9 @@ from typing import Any
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 correlation_id_var: ContextVar[str | None] = ContextVar("correlation_id", default=None)
 
-# Всё, чего нет в пустой записи, передано вызывающим кодом через extra=.
+# Fields missing from an empty record come from the caller's extra argument.
 _STANDARD_ATTRS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
-# Uvicorn дублирует сообщение с ANSI-кодами цвета.
+# Uvicorn duplicates the message with ANSI color codes.
 _IGNORED_ATTRS = _STANDARD_ATTRS | {"color_message"}
 
 
@@ -45,7 +45,7 @@ def configure_logging(level: str) -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers = []
         uvicorn_logger.propagate = True
-    # Запросы логирует RequestContextMiddleware: у него есть request_id и длительность.
+    # RequestContextMiddleware already logs the request ID and duration.
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.handlers = []
     access_logger.propagate = False

@@ -1,0 +1,40 @@
+"""Disposable PostgreSQL databases for integration tests and migration checks."""
+
+import asyncio
+import re
+import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.config import Settings
+
+
+async def _execute_ddl(settings: Settings, statement: str) -> None:
+    engine = create_async_engine(
+        settings.database_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        async with engine.connect() as connection:
+            await connection.exec_driver_sql(statement)
+    finally:
+        await engine.dispose()
+
+
+@contextmanager
+def temporary_database(*, template: str | None = None) -> Iterator[Settings]:
+    # Only the locally generated identifier can reach DROP DATABASE.
+    name = f"knowledgehub_test_{uuid4().hex}"
+    settings = Settings(environment="test", postgres_db=name, jwt_secret=secrets.token_urlsafe(48))
+    create = f"CREATE DATABASE {name}"
+    if template:
+        if not re.fullmatch(r"knowledgehub_test_[a-f0-9]{32}", template):
+            raise ValueError("Expected a disposable test database")
+        create += f" TEMPLATE {template}"
+    asyncio.run(_execute_ddl(settings, create))
+    try:
+        yield settings
+    finally:
+        asyncio.run(_execute_ddl(settings, f"DROP DATABASE {name}"))

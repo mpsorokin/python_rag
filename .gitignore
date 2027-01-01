@@ -1,8 +1,8 @@
-# Локальные материалы планирования
+# Local planning files
 /initial_commit.md
 /plan/
 
-# Секреты
+# Secrets
 .env
 .env.*
 !.env.example

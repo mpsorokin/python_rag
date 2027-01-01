@@ -1,4 +1,4 @@
-"""Ошибки приложения и единый формат ответа об ошибке."""
+"""Application errors and a common error response."""
 
 from http import HTTPStatus
 from typing import Any
@@ -13,7 +13,7 @@ from app.core.logging import request_id_var
 
 
 class AppError(Exception):
-    """Базовая ошибка, текст которой можно показать клиенту."""
+    """Base error with a message safe to display to the client."""
 
     status_code: int = HTTPStatus.BAD_REQUEST
     code: str = "bad_request"
@@ -41,7 +41,7 @@ def error_response(
 
 
 async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, AppError)  # noqa: S101 - гарантирует add_exception_handler
+    assert isinstance(exc, AppError)  # noqa: S101 - guaranteed by add_exception_handler
     return error_response(exc.status_code, exc.code, exc.message, exc.details)
 
 
@@ -54,7 +54,7 @@ async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:
 
 async def _handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)  # noqa: S101
-    # Поля input и ctx не возвращаем: в них может оказаться пароль из тела запроса.
+    # Omit input and ctx because they can contain passwords.
     details = [{"loc": e["loc"], "message": e["msg"], "type": e["type"]} for e in exc.errors()]
     return error_response(
         HTTPStatus.UNPROCESSABLE_ENTITY,
