@@ -24,15 +24,16 @@ from app.modules.workspaces.schemas import (
 )
 from app.providers.storage.base import discard_files
 from app.providers.storage.dependencies import Storage
+from app.rag.embeddings import Embeddings
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
 @router.post("", status_code=HTTPStatus.CREATED, summary="Создать пространство")
 async def create_workspace(
-    body: WorkspaceCreate, user: CurrentUser, session: Session
+    body: WorkspaceCreate, user: CurrentUser, session: Session, embeddings: Embeddings
 ) -> WorkspaceResponse:
-    return await service.create_workspace(session, user.id, body)
+    return await service.create_workspace(session, user.id, body, embeddings.model_name)
 
 
 @router.get("", summary="Мои пространства")

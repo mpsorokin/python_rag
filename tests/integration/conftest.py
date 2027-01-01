@@ -64,7 +64,9 @@ async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterat
         )
         storage = TrackingStorage(s3, db_settings.s3_bucket)
         app.state.storage = storage
-        app.state.ingestion = IngestionService(app.state.session_factory, storage)
+        app.state.ingestion = IngestionService(
+            app.state.session_factory, storage, app.state.embeddings
+        )
         yield app
         for key in storage.keys:
             await S3FileStorage.delete_prefix(storage, key)

@@ -13,7 +13,9 @@ dependencies = [
     "charset-normalizer>=3.5.3",
     "email-validator>=2.4.0",
     "fastapi>=0.170.9",
+    "httpx>=0.29.0",
     "markdown-it-py>=4.4.0",
+    "pgvector>=0.4",
     "pydantic-settings>=2.17.0",
     "pyjwt>=2.15.1",
     "pymupdf>=2.3",
@@ -43,7 +45,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "scripts", "tests", "migrations"]
+files = ["app", "scripts", "tests", "migrations", "benchmarks"]
 plugins = ["pydantic.mypy"]
 untyped_calls_exclude = ["pymupdf"]
 
@@ -62,8 +64,8 @@ markers = ["integration: нужны запущенные PostgreSQL, Redis и S3
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "mypy>=2.5.0",
+    "numpy>=2.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

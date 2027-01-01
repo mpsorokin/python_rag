@@ -22,6 +22,7 @@ from app.modules.documents.schemas import (
     JobError,
 )
 from app.modules.workspaces.dependencies import WorkspaceContext
+from app.modules.workspaces.models import Workspace
 
 
 async def insert_document(session: AsyncSession, ctx: WorkspaceContext, document: Document) -> bool:
@@ -151,7 +152,7 @@ async def latest_version(
 async def supersede_active_job(
     session: AsyncSession, ctx: WorkspaceContext, document_id: UUID
 ) -> None:
-    await session.execute(
+    superseded_version = await session.scalar(
         update(IngestionJob)
         .where(
             IngestionJob.workspace_id == ctx.workspace_id,
@@ -164,7 +165,12 @@ async def supersede_active_job(
             error_message="Superseded by a newer indexing job",
             finished_at=datetime.now(UTC),
         )
+        .returning(IngestionJob.document_version_id)
     )
+    if superseded_version is not None:
+        await session.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_version_id == superseded_version)
+        )
 
 
 async def delete_document(session: AsyncSession, ctx: WorkspaceContext, document_id: UUID) -> None:
@@ -178,7 +184,17 @@ async def delete_document(session: AsyncSession, ctx: WorkspaceContext, document
 
 
 def _searchable() -> ColumnElement[bool]:
-    return Document.current_version_id.is_not(None).label("searchable")
+    return (
+        select(DocumentChunk.id)
+        .join(Workspace, Workspace.id == DocumentChunk.workspace_id)
+        .where(
+            DocumentChunk.document_version_id == Document.current_version_id,
+            DocumentChunk.embedding_model == Workspace.embedding_model,
+            DocumentChunk.embedding.is_not(None),
+        )
+        .exists()
+        .label("searchable")
+    )
 
 
 def _documents(ctx: WorkspaceContext) -> Select[*tuple[object, ...]]:

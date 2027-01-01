@@ -1,0 +1,115 @@
+('PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit', '1.0.0', '128MB')
+
+1000 vectors
+Exact
+Limit  (cost=1034.11..1034.13 rows=10 width=12) (actual time=0.433..0.434 rows=10.00 loops=1)
+  Buffers: local hit=1000
+  ->  Sort  (cost=1034.11..1036.61 rows=1000 width=12) (actual time=0.432..0.433 rows=10.00 loops=1)
+        Sort Key: ((embedding <=> '[...]'::vector))
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: local hit=1000
+        ->  Seq Scan on vector_bench  (cost=0.00..1012.50 rows=1000 width=12) (actual time=0.004..0.378 rows=1000.00 loops=1)
+              Buffers: local hit=1000
+Planning Time: 0.016 ms
+Execution Time: 0.440 ms
+Recall@10 1.000, p50 0.93 ms, p95 1.21 ms
+
+HNSW built in 0.163 s, 7.82 MiB
+Limit  (cost=3266.58..3300.83 rows=10 width=12) (actual time=0.275..0.285 rows=10.00 loops=1)
+  Buffers: local hit=871
+  ->  Index Scan using bench_idx on vector_bench  (cost=3266.58..6692.00 rows=1000 width=12) (actual time=0.275..0.284 rows=10.00 loops=1)
+        Order By: (embedding <=> '[...]'::vector)
+        Index Searches: 1
+        Buffers: local hit=871
+Planning:
+  Buffers: local hit=1
+Planning Time: 0.016 ms
+Execution Time: 0.292 ms
+Recall@10 1.000, p50 0.95 ms, p95 1.14 ms
+
+IVFFlat (lists=32, probes=6) built in 0.057 s, 8.07 MiB
+Limit  (cost=485.62..533.47 rows=10 width=12) (actual time=0.089..0.099 rows=10.00 loops=1)
+  Buffers: local hit=313
+  ->  Index Scan using bench_idx on vector_bench  (cost=485.62..5270.50 rows=1000 width=12) (actual time=0.088..0.098 rows=10.00 loops=1)
+        Order By: (embedding <=> '[...]'::vector)
+        Index Searches: 1
+        Buffers: local hit=313
+Planning:
+  Buffers: local hit=1
+Planning Time: 0.016 ms
+Execution Time: 0.104 ms
+Recall@10 0.890, p50 0.71 ms, p95 0.94 ms
+
+('PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit', '1.0.0', '128MB')
+
+10000 vectors
+Exact
+Limit  (cost=10341.10..10341.12 rows=10 width=12) (actual time=5.660..5.662 rows=10.00 loops=1)
+  Buffers: local hit=10000
+  ->  Sort  (cost=10341.10..10366.10 rows=10000 width=12) (actual time=5.659..5.660 rows=10.00 loops=1)
+        Sort Key: ((embedding <=> '[...]'::vector))
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: local hit=10000
+        ->  Seq Scan on vector_bench  (cost=0.00..10125.00 rows=10000 width=12) (actual time=0.008..5.121 rows=10000.00 loops=1)
+              Buffers: local hit=10000
+Planning Time: 0.041 ms
+Execution Time: 5.678 ms
+Recall@10 1.000, p50 5.66 ms, p95 6.55 ms
+
+HNSW built in 2.455 s, 78.13 MiB
+Limit  (cost=4372.91..4435.40 rows=10 width=12) (actual time=0.379..0.393 rows=10.00 loops=1)
+  Buffers: local hit=441
+  ->  Index Scan using bench_idx on vector_bench  (cost=4372.91..66872.00 rows=10000 width=12) (actual time=0.378..0.392 rows=10.00 loops=1)
+        Order By: (embedding <=> '[...]'::vector)
+        Index Searches: 1
+        Buffers: local hit=441
+Planning:
+  Buffers: local hit=1
+Planning Time: 0.020 ms
+Execution Time: 0.401 ms
+Recall@10 0.997, p50 1.62 ms, p95 2.45 ms
+
+IVFFlat (lists=100, probes=10) built in 0.925 s, 78.91 MiB
+Limit  (cost=2532.75..2582.34 rows=10 width=12) (actual time=0.371..0.385 rows=10.00 loops=1)
+  Buffers: local hit=1057
+  ->  Index Scan using bench_idx on vector_bench  (cost=2532.75..52120.50 rows=10000 width=12) (actual time=0.370..0.383 rows=10.00 loops=1)
+        Order By: (embedding <=> '[...]'::vector)
+        Index Searches: 1
+        Buffers: local hit=1057
+Planning:
+  Buffers: local hit=1
+Planning Time: 0.017 ms
+Execution Time: 0.392 ms
+Recall@10 0.973, p50 1.21 ms, p95 1.53 ms
+
+Application SQL, 10,000 chunks in 614 documents, top_k=10, held-out query 3
+Limit  (cost=4373.19..4436.35 rows=10 width=146) (actual time=1.271..1.290 rows=10.00 loops=1)
+  Buffers: shared hit=1275
+  ->  Nested Loop  (cost=4373.19..67535.24 rows=10000 width=146) (actual time=1.270..1.288 rows=10.00 loops=1)
+        Buffers: shared hit=1275
+        ->  Nested Loop  (cost=4373.19..67334.22 rows=10000 width=4269) (actual time=1.262..1.273 rows=10.00 loops=1)
+              Buffers: shared hit=1274
+              ->  Index Scan using ix_document_chunks_embedding on document_chunks  (cost=4372.91..66897.00 rows=10000 width=4254) (actual time=1.252..1.261 rows=10.00 loops=1)
+                    Order By: (embedding <=> '[...]'::vector)
+                    Filter: ((embedding IS NOT NULL) AND (workspace_id = '6a762aa3-2f97-4fb0-8269-024d862a220a'::uuid) AND ((embedding_model)::text = 'cohere-precomputed'::text))
+                    Index Searches: 1
+                    Buffers: shared hit=1271
+              ->  Memoize  (cost=0.29..0.31 rows=1 width=47) (actual time=0.001..0.001 rows=1.00 loops=10)
+                    Cache Key: document_chunks.document_version_id
+                    Cache Mode: logical
+                    Hits: 9  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB
+                    Buffers: shared hit=3
+                    ->  Index Scan using ix_documents_current_version_id on documents  (cost=0.28..0.30 rows=1 width=47) (actual time=0.004..0.004 rows=1.00 loops=1)
+                          Index Cond: (current_version_id = document_chunks.document_version_id)
+                          Index Searches: 1
+                          Buffers: shared hit=3
+        ->  Materialize  (cost=0.00..1.02 rows=1 width=35) (actual time=0.001..0.001 rows=1.00 loops=10)
+              Storage: Memory  Maximum Storage: 17kB
+              Buffers: shared hit=1
+              ->  Seq Scan on workspaces  (cost=0.00..1.01 rows=1 width=35) (actual time=0.006..0.006 rows=1.00 loops=1)
+                    Filter: ((id = '6a762aa3-2f97-4fb0-8269-024d862a220a'::uuid) AND ((embedding_model)::text = 'cohere-precomputed'::text))
+                    Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=13
+Planning Time: 0.195 ms
+Execution Time: 1.311 ms

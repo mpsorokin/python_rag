@@ -2,7 +2,7 @@
 
 A question answering service for corporate documentation: users upload documents to their workspace and get answers with links to the sources.
 
-Registration, sessions, workspaces, member roles, and document upload and parsing are implemented. Search and answers over documents are still in development.
+Users can register, manage workspace access, upload documents and search their contents by meaning. Answer generation is still in development.
 
 ## Getting started
 
@@ -10,6 +10,7 @@ Docker is required.
 
 ```bash
 cp .env.example .env
+# Configure one embedding provider in .env before indexing documents.
 docker compose up -d --build --wait api
 ```
 
@@ -19,6 +20,18 @@ The `init` service applies Alembic migrations and creates the S3 bucket before t
 - Dependency status: http://localhost:8000/health/ready
 
 If a port is taken, change `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` or `S3_PORT` in `.env`. When you change `S3_PORT`, update `S3_ENDPOINT_URL` as well.
+
+### Embeddings
+
+| `EMBEDDING_PROVIDER` | Model | Key in `.env` |
+|---|---|---|
+| `openai` (default) | [text-embedding-3-small](https://developers.openai.com/api/docs/models/text-embedding-3-small) | `OPENAI_API_KEY` |
+| `voyage` | [voyage-4](https://docs.voyageai.com/docs/embeddings) | `VOYAGE_API_KEY` |
+| `fake` | Deterministic hashes for offline tests. Only exact text matches are meaningful | None |
+
+**Cloud providers receive document chunks and search queries.** Only upload text approved for that provider. See [data handling](docs/security.md). A MiniMax key cannot be used for either embedding API. Without the selected key, development servers still start, indexing fails at the embedding stage and searches return `503`. Production rejects missing keys and `fake`.
+
+Both providers return 1024 coordinates. Each successful API batch records actual tokens, latency and estimated USD cost at list prices in `llm_usage`. The process caches up to 512 embeddings for 24 hours, separated by workspace, model and input type. Query keys also include the index version. Cached results and test hashes incur no provider calls.
 
 ## First login and workspace
 
@@ -57,7 +70,7 @@ curl -H "Authorization: Bearer <access_token>" -F file=@guide.pdf \
   http://localhost:8000/api/v1/workspaces/<workspace_id>/documents
 ```
 
-The API responds with `202` right away, while the text is extracted and split into chunks in the background. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the result.
+The API responds with `202` right away, then extracts the text, splits it into chunks and embeds them in the background. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the published version.
 
 - Supported formats are TXT, Markdown, PDF with a text layer, DOCX and HTML, up to 25 MB. The content must match the extension, otherwise the response is `415`. For older text files, the CP1251, KOI8-R and CP866 encodings are detected.
 - Uploading the same file to a workspace again returns `409` and the `document_id` of the existing document.
@@ -77,6 +90,29 @@ Chunking is configured in the workspace settings: `chunk_strategy`, `chunk_size`
 New settings apply to subsequent uploads. To apply them to an existing document, call `POST /documents/{document_id}/reindex`. The previous version stays available until the new one is ready, and remains in place if reindexing fails.
 
 Processing currently runs inside the API process, so a restart interrupts unfinished jobs. The affected document stays in an intermediate status and has to be reindexed.
+
+## Vector search
+
+Any workspace member can send a query to `POST /workspaces/{workspace_id}/search`. The response contains `items` sorted by cosine similarity, with a one-based rank, score, document and chunk IDs, filename, content and source metadata.
+
+```json
+{"query":"How do I renew an access token?","top_k":5,"filters":{"filename":"guide.pdf"}}
+```
+
+Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`. Both endpoints currently use vector search regardless of the future hybrid search setting.
+
+Send the same request to `POST /workspaces/{workspace_id}/retrieve` for the effective model, `top_k`, stage durations in `timings_ms` and the `exact_fallback` flag. If filtering yields fewer than `top_k` rows, the retriever repeats the query with exact ordering over eligible chunks. See the [pgvector measurements and query plans](docs/benchmarks/vector-index.md).
+
+### Upgrading an existing workspace
+
+Migration `0003` preserves older chunks. They remain readable with `searchable=false` until reindexed. To backfill them or change providers, configure the target provider and key in `.env`, wait for active jobs to finish and run this command for each workspace with the updated image and schema.
+
+```bash
+docker compose run --rm --no-deps api python -m scripts.reindex_workspace <workspace_id>
+docker compose up -d --wait api
+```
+
+The operator command reads published files from storage, reuses their chunk settings and may incur API charges. It stages new versions, then updates every pointer, the model and the index version in one transaction. Failure leaves the previous versions in place. A running API configured for a different model returns `409 embedding_model_mismatch` on search. Restart it with the matching configuration. For a single document on the same model, use `POST /documents/{document_id}/reindex` instead.
 
 ## Development
 

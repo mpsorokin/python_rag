@@ -34,7 +34,26 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr
     s3_bucket: str
 
+    embedding_provider: Literal["openai", "voyage", "fake"] = "openai"
+    openai_api_key: SecretStr = SecretStr("")
+    voyage_api_key: SecretStr = SecretStr("")
+    embedding_concurrency: int = Field(default=4, ge=1, le=32)
+    embedding_batch_tokens: int = Field(default=32_000, ge=1, le=300_000)
+    embedding_timeout_seconds: float = Field(default=20, gt=0)
+
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
+
+    @model_validator(mode="after")
+    def check_embedding_provider(self) -> Self:
+        if self.environment == "production":
+            if self.embedding_provider == "fake":
+                raise ValueError("The fake embedding provider is for testing only")
+            key = (
+                self.openai_api_key if self.embedding_provider == "openai" else self.voyage_api_key
+            )
+            if not key.get_secret_value().strip():
+                raise ValueError("The selected embedding provider requires an API key")
+        return self
 
     @model_validator(mode="after")
     def check_jwt_secret(self) -> Self:

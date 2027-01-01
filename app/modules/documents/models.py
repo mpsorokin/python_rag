@@ -3,7 +3,9 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -62,7 +64,7 @@ class Document(Base):
     uploaded_by: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
-    current_version_id: Mapped[UUID | None]
+    current_version_id: Mapped[UUID | None] = mapped_column(index=True, unique=True)
     created_at: Mapped[CreatedAt]
 
 
@@ -110,6 +112,14 @@ class DocumentChunk(Base):
             ondelete="CASCADE",
         ),
         Index("ix_document_chunks_document_id", "document_id"),
+        Index("ix_document_chunks_workspace_model", "workspace_id", "embedding_model"),
+        Index(
+            "ix_document_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        CheckConstraint("(embedding IS NULL) = (embedding_model IS NULL)", name="embedding_pair"),
     )
 
     id: Mapped[PrimaryKey]
@@ -119,6 +129,9 @@ class DocumentChunk(Base):
     chunk_index: Mapped[int]
     content: Mapped[str]
     token_count: Mapped[int]
+    # Rows published before migration 0003 remain readable until reindexed.
+    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(1024), deferred=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128))
     page_number: Mapped[int | None]
     section_title: Mapped[str | None]
     # "metadata" is reserved by the declarative base.

@@ -21,7 +21,7 @@ async def test_workspace_crud_and_settings_merge(
     assert workspace["name"] == "Docs"
     assert workspace["role"] == "owner"
     assert workspace["index_version"] == 0
-    assert workspace["embedding_model"] == "text-embedding-3-small"
+    assert workspace["embedding_model"] == "fake-shake256"
     update = await client.patch(
         path, json={"name": "  Updated  ", "settings": {"chunk_size": 128, "context_top_k": 2}}
     )

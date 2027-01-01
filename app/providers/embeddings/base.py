@@ -1,0 +1,41 @@
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Protocol
+
+from app.core.exceptions import AppError
+
+
+class EmbeddingError(AppError):
+    status_code = 503
+    code = "embedding_unavailable"
+
+
+class ModelMismatchError(AppError):
+    status_code = 409
+    code = "embedding_model_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__("The workspace must be reindexed for the configured embedding model")
+
+
+@dataclass(frozen=True)
+class EmbeddingBatch:
+    vectors: list[list[float]]
+    input_tokens: int | None
+
+
+class EmbeddingProvider(Protocol):
+    """One provider request. The service handles scheduling, retries and metering."""
+
+    model_name: str
+    dimensions: int = 1024
+    max_batch: int
+    max_input_tokens: int
+    usd_per_million: Decimal
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return (await self.embed_documents(texts)).vectors
+
+    async def embed_documents(self, texts: list[str]) -> EmbeddingBatch: ...
+
+    async def embed_query(self, text: str) -> EmbeddingBatch: ...

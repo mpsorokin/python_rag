@@ -27,7 +27,12 @@ async def _execute_ddl(settings: Settings, statement: str) -> None:
 def temporary_database(*, template: str | None = None) -> Iterator[Settings]:
     # Only the locally generated identifier can reach DROP DATABASE.
     name = f"knowledgehub_test_{uuid4().hex}"
-    settings = Settings(environment="test", postgres_db=name, jwt_secret=secrets.token_urlsafe(48))
+    settings = Settings(
+        environment="test",
+        postgres_db=name,
+        jwt_secret=secrets.token_urlsafe(48),
+        embedding_provider="fake",
+    )
     create = f"CREATE DATABASE {name}"
     if template:
         if not re.fullmatch(r"knowledgehub_test_[a-f0-9]{32}", template):

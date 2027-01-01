@@ -27,12 +27,12 @@ from app.modules.workspaces.schemas import (
 
 
 async def create_workspace(
-    session: AsyncSession, user_id: UUID, body: WorkspaceCreate
+    session: AsyncSession, user_id: UUID, body: WorkspaceCreate, embedding_model: str
 ) -> WorkspaceResponse:
     workspace = Workspace(
         name=body.name,
         settings=body.settings.model_dump(mode="json"),
-        embedding_model="text-embedding-3-small",
+        embedding_model=embedding_model,
     )
     session.add(workspace)
     await session.flush()

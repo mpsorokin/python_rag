@@ -4,6 +4,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -17,8 +18,10 @@ from app.core.security import hash_password
 from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
 from app.modules.documents.router import router as document_router
+from app.modules.search.router import router as search_router
 from app.modules.workspaces.router import router as workspace_router
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
+from app.rag.embeddings import create_embeddings
 from app.rag.ingestion import IngestionService
 
 
@@ -36,9 +39,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         socket_connect_timeout=5,
     )
     try:
-        async with create_s3_client(settings) as s3:
+        async with (
+            create_s3_client(settings) as s3,
+            httpx.AsyncClient(timeout=settings.embedding_timeout_seconds) as client,
+        ):
             app.state.storage = S3FileStorage(s3, settings.s3_bucket)
-            app.state.ingestion = IngestionService(app.state.session_factory, app.state.storage)
+            app.state.embeddings = create_embeddings(settings, client, app.state.session_factory)
+            app.state.ingestion = IngestionService(
+                app.state.session_factory, app.state.storage, app.state.embeddings
+            )
 
             async def check_postgres() -> None:
                 async with engine.connect() as connection:
@@ -72,4 +81,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(workspace_router, prefix="/api/v1")
     app.include_router(document_router, prefix="/api/v1")
+    app.include_router(search_router, prefix="/api/v1")
     return app
