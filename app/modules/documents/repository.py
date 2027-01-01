@@ -23,6 +23,8 @@ from app.modules.documents.schemas import (
 )
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.models import Workspace
+from app.providers.cache import keys
+from app.providers.cache.base import Cache
 
 
 async def insert_document(session: AsyncSession, ctx: WorkspaceContext, document: Document) -> bool:
@@ -70,7 +72,7 @@ async def get_document(
 
 
 async def get_status(
-    session: AsyncSession, ctx: WorkspaceContext, document_id: UUID
+    session: AsyncSession, ctx: WorkspaceContext, document_id: UUID, cache: Cache
 ) -> DocumentStatusResponse:
     result = await session.execute(
         select(IngestionJob, DocumentVersion.number, _searchable())
@@ -84,6 +86,11 @@ async def get_status(
     if row is None:
         raise DocumentNotFoundError
     job, version, searchable = row
+    progress = job.progress
+    if job.status == JobStatus.EMBEDDING:
+        raw = await cache.get(keys.progress(job.id, job.attempts))
+        if raw and len(raw) <= 3 and raw.isdigit() and progress < int(raw) < 100:
+            progress = int(raw)
     error = None
     if job.error_code is not None:
         error = JobError(code=job.error_code, message=job.error_message or "")
@@ -92,7 +99,7 @@ async def get_status(
         job_id=job.id,
         version=version,
         status=job.status,
-        progress=job.progress,
+        progress=progress,
         searchable=searchable,
         error=error,
         created_at=job.created_at,
@@ -161,6 +168,8 @@ async def supersede_active_job(
         )
         .values(
             status=JobStatus.FAILED,
+            locked_until=None,
+            retry_at=None,
             error_code="superseded",
             error_message="Superseded by a newer indexing job",
             finished_at=datetime.now(UTC),

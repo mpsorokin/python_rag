@@ -26,6 +26,7 @@ class Workspace(Base):
     id: Mapped[PrimaryKey]
     name: Mapped[str] = mapped_column(String(200))
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    settings_version: Mapped[int] = mapped_column(BigInteger, server_default="0")
     embedding_model: Mapped[str] = mapped_column(String(128))
     index_version: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[CreatedAt]

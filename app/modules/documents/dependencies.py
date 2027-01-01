@@ -12,7 +12,6 @@ from app.modules.documents.models import Document
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.errors import ForbiddenError
 from app.modules.workspaces.models import Role, WorkspaceMember
-from app.rag.ingestion import IngestionService
 
 
 def require_document_role(min_role: Role) -> Callable[..., Awaitable[WorkspaceContext]]:
@@ -35,11 +34,14 @@ def require_document_role(min_role: Role) -> Callable[..., Awaitable[WorkspaceCo
     return resolve
 
 
-async def get_ingestion(request: Request) -> IngestionService:
-    service: IngestionService = request.app.state.ingestion
-    return service
+type Dispatch = Callable[[UUID], Awaitable[None]]
+
+
+async def get_dispatch(request: Request) -> Dispatch:
+    dispatch: Dispatch = request.app.state.dispatch
+    return dispatch
 
 
 DocumentViewerContext = Annotated[WorkspaceContext, Depends(require_document_role(Role.VIEWER))]
 DocumentAdminContext = Annotated[WorkspaceContext, Depends(require_document_role(Role.ADMIN))]
-Ingestion = Annotated[IngestionService, Depends(get_ingestion)]
+JobDispatcher = Annotated[Dispatch, Depends(get_dispatch)]

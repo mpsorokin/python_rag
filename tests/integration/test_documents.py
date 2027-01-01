@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.modules.documents.models import (
@@ -18,6 +18,7 @@ from app.modules.documents.models import (
 )
 from app.modules.documents.uploads import MAX_FILE_BYTES
 from app.providers.storage.base import StorageUnavailableError, StoredFileNotFoundError
+from app.rag.jobs import MAX_ATTEMPTS
 from tests.files import make_docx, make_pdf
 from tests.integration.helpers import Account, create_workspace, invite, sign_up
 
@@ -188,12 +189,13 @@ async def test_workspace_deletion_removes_files(
     ],
 )
 async def test_unreadable_document_fails_with_reason(
-    client: AsyncClient, path: str, name: str, data: bytes, code: str
+    client: AsyncClient, path: str, name: str, data: bytes, code: str, connection: AsyncConnection
 ) -> None:
     response = await upload(client, path, name, data)
     assert response.status_code == 202
     error = await error_of(client, response.json()["id"])
     assert error["code"] == code and error["message"]
+    assert await connection.scalar(select(IngestionJob.attempts)) == 1
     assert (await client.get(f"/documents/{response.json()['id']}/chunks")).json()["total"] == 0
 
 
@@ -217,7 +219,11 @@ async def test_reindex_applies_new_settings(
 
 
 async def test_failed_reindex_keeps_published_version(
-    app: FastAPI, client: AsyncClient, path: str, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI,
+    client: AsyncClient,
+    path: str,
+    monkeypatch: pytest.MonkeyPatch,
+    connection: AsyncConnection,
 ) -> None:
     url = f"/documents/{(await upload(client, path)).json()['id']}"
     before = (await client.get(f"{url}/chunks")).json()
@@ -227,6 +233,15 @@ async def test_failed_reindex_keeps_published_version(
 
     monkeypatch.setattr(app.state.storage, "get", unavailable)
     assert (await client.post(f"{url}/reindex")).status_code == 202
+    for _ in range(MAX_ATTEMPTS - 1):
+        job_id = await connection.scalar(
+            update(IngestionJob)
+            .where(IngestionJob.status == JobStatus.PENDING)
+            .values(retry_at=func.now())
+            .returning(IngestionJob.id)
+        )
+        assert job_id is not None
+        await app.state.ingestion.run(job_id)
     document = (await client.get(url)).json()
     assert document["status"] == "failed" and document["searchable"] is True
     assert (await error_of(client, document["id"]))["code"] == "storage_unavailable"

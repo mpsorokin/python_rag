@@ -3,10 +3,10 @@
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
+from functools import partial
 
 import httpx
 from fastapi import FastAPI
-from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.api import health
@@ -21,11 +21,12 @@ from app.modules.documents.router import router as document_router
 from app.modules.search.router import router as search_router
 from app.modules.usage.service import usage_recorder
 from app.modules.workspaces.router import router as workspace_router
+from app.providers.cache.redis import RedisCache, create_redis
 from app.providers.llm.factory import create_llm
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
 from app.rag.generation import LLMService
-from app.rag.ingestion import IngestionService
+from app.workers.broker import create_celery, send_job
 
 
 @asynccontextmanager
@@ -35,12 +36,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.dummy_password_hash = await hash_password(secrets.token_urlsafe(32))
     engine = create_engine(settings)
     app.state.session_factory = create_session_factory(engine)
-    redis = Redis(
-        host=settings.redis_host,
-        port=settings.redis_port,
-        password=settings.redis_password.get_secret_value(),
-        socket_connect_timeout=5,
-    )
+    redis = create_redis(settings)
+    broker = create_celery(settings)
     try:
         async with (
             create_s3_client(settings) as s3,
@@ -48,10 +45,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             aclosing(create_llm(settings)) as llm,
         ):
             app.state.storage = S3FileStorage(s3, settings.s3_bucket)
-            app.state.embeddings = create_embeddings(settings, client, app.state.session_factory)
-            app.state.ingestion = IngestionService(
-                app.state.session_factory, app.state.storage, app.state.embeddings
+            app.state.cache = RedisCache(
+                redis, lock_seconds=6 * settings.embedding_timeout_seconds + 10
             )
+            app.state.embeddings = create_embeddings(
+                settings, client, app.state.session_factory, query_cache=app.state.cache
+            )
+            app.state.dispatch = partial(send_job, broker)
 
             app.state.llm = LLMService(llm, usage_recorder(app.state.session_factory))
 
@@ -71,6 +71,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
             yield
     finally:
+        broker.close()
         await redis.aclose()
         await engine.dispose()
 

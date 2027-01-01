@@ -103,6 +103,6 @@ async def reindex_workspace(
     except BaseException:
         async with sessions.begin() as session:
             for job in jobs:
-                await fail_version(session, job.id, "reindex_aborted", "Workspace reindex aborted")
+                await fail_version(session, job, "reindex_aborted", "Workspace reindex aborted")
         raise
     return len(jobs)

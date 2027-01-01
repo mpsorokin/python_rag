@@ -4,7 +4,7 @@ A workspace member can search published documents, including with a viewer role.
 
 ## External processing
 
-With `EMBEDDING_PROVIDER=openai` or `voyage`, the API sends extracted chunk text during indexing and the query text during search to the selected provider over HTTPS. A workspace rebuild sends the published documents through the same pipeline. Only use data approved for the selected service. Use public or fictional material for demos.
+With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk text during indexing and the API sends query text during search to the selected provider over HTTPS. A workspace rebuild sends the published documents through the same pipeline. Only use data approved for the selected service. Use public or fictional material for demos.
 
 - [OpenAI embeddings](https://developers.openai.com/api/reference/resources/embeddings/methods/create/) use `text-embedding-3-small` and request 1,024 dimensions.
 - [Voyage embeddings](https://docs.voyageai.com/reference/embeddings-api) use `voyage-4` with separate document and query input types and truncation disabled.
@@ -20,6 +20,8 @@ Keep keys in the environment or an untracked `.env`. The API returns a sanitized
 
 ## Stored data
 
-The original file remains in S3 storage. PostgreSQL holds extracted text, source metadata, embeddings, model names and version pointers. Treat the vectors as sensitive data too. The embedding cache holds hashes and vectors in process memory for at most 24 hours of reuse. Deleting a document removes its chunks and vectors from database search immediately. Cache entries can remain in memory until eviction or process restart. The cache contains no search results.
+The original file remains in S3 storage. PostgreSQL holds extracted text, source metadata, embeddings, model names and version pointers. Treat the vectors as sensitive data too. Use a dedicated S3 bucket for each database. Cleanup scans upload keys of the form `workspace UUID/document UUID/version UUID` and removes unreferenced objects older than a day.
+
+Celery messages carry job IDs. The separate Redis cache stores query vectors for 24 hours, workspace settings and retrieved passages for five minutes and progress for one hour. Keys use digests for questions and filters. Deleting a document immediately changes the search key. Old cached passages may remain until expiration. Protect Redis access and its append-only files accordingly. The API checks membership before every cache lookup and never caches permissions or generated answers.
 
 `llm_usage` contains workspace IDs, model and operation names, token counts, costs, timing and timestamps. Rows use the token count reported by the provider. Input includes cached tokens, which are charged at their own price, and output includes reasoning. The cost is calculated from the list price at the time of the call and is not updated later. Model reasoning is discarded and never logged or stored. Embedding costs use the [OpenAI list price](https://developers.openai.com/api/docs/models/text-embedding-3-small) of $0.02 or [Voyage list price](https://docs.voyageai.com/docs/pricing) of $0.06 per million input tokens, before discounts and free quotas. The usage table stores no document text, query strings or API keys.

@@ -1,7 +1,8 @@
 """Client for S3-compatible storage."""
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING, BinaryIO
 
 import aioboto3
@@ -51,23 +52,35 @@ class S3FileStorage:
             async with response["Body"] as body:
                 return await body.read()
 
-    async def delete_prefix(self, prefix: str) -> None:
+    async def list_keys(
+        self, prefix: str = "", *, before: datetime | None = None
+    ) -> AsyncIterator[list[str]]:
         with _storage_errors():
             pages = self._client.get_paginator("list_objects_v2").paginate(
                 Bucket=self._bucket, Prefix=prefix
             )
             async for page in pages:
                 # A page holds at most 1000 keys, the limit of a single delete request.
-                objects: list[ObjectIdentifierTypeDef] = [
-                    {"Key": item["Key"]} for item in page.get("Contents", [])
+                yield [
+                    item["Key"]
+                    for item in page.get("Contents", [])
+                    if before is None or item["LastModified"] < before
                 ]
-                if not objects:
-                    continue
-                result = await self._client.delete_objects(
-                    Bucket=self._bucket, Delete={"Objects": objects, "Quiet": True}
-                )
-                if result.get("Errors"):
-                    raise StorageUnavailableError
+
+    async def delete_keys(self, keys: list[str]) -> None:
+        if not keys:
+            return
+        objects: list[ObjectIdentifierTypeDef] = [{"Key": key} for key in keys]
+        with _storage_errors():
+            result = await self._client.delete_objects(
+                Bucket=self._bucket, Delete={"Objects": objects, "Quiet": True}
+            )
+            if result.get("Errors"):
+                raise StorageUnavailableError
+
+    async def delete_prefix(self, prefix: str) -> None:
+        async for keys in self.list_keys(prefix):
+            await self.delete_keys(keys)
 
 
 @contextmanager

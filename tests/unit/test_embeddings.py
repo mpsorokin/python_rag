@@ -58,7 +58,7 @@ async def test_shared_concurrency_limit_and_result_order() -> None:
     first, second, query = await asyncio.gather(
         service.embed_documents(uuid4(), texts),
         service.embed_documents(uuid4(), texts[::-1]),
-        service.embed_query(uuid4(), "one", 0),
+        service.embed_query(uuid4(), "one"),
     )
     assert provider.peak == 2
     assert first == await FakeEmbeddingProvider().embed(texts)
@@ -66,20 +66,19 @@ async def test_shared_concurrency_limit_and_result_order() -> None:
     assert query == first[0]
 
 
-async def test_cache_scoped_by_workspace_kind_model_and_query_index() -> None:
+async def test_cache_scoped_by_workspace_kind_and_model() -> None:
     workspace = uuid4()
     provider = RecordingProvider()
     service = EmbeddingService(provider, MemoryEmbeddingCache(), AsyncMock())
     await service.embed_documents(workspace, ["a", "b"])
     await service.embed_documents(workspace, ["b", "c"])
-    await service.embed_query(workspace, "b", 0)
-    await service.embed_query(workspace, "b", 0)
+    await service.embed_query(workspace, "b")
+    await service.embed_query(workspace, "b")
     assert provider.calls == [["a", "b"], ["c"], ["b"]]
-    await service.embed_query(workspace, "b", 1)
-    await service.embed_query(uuid4(), "b", 1)
+    await service.embed_query(uuid4(), "b")
     provider.model_name = "changed"
-    await service.embed_query(workspace, "b", 1)
-    assert len(provider.calls) == 6
+    await service.embed_query(workspace, "b")
+    assert len(provider.calls) == 5
 
 
 def response_for(request: httpx.Request) -> httpx.Response:
@@ -115,7 +114,7 @@ async def test_transient_failure_retried_with_backoff(
         record = AsyncMock()
         provider = OpenAIEmbeddingProvider(http, SecretStr("mock"))
         service = EmbeddingService(provider, MemoryEmbeddingCache(), record)
-        assert len(await service.embed_query(uuid4(), "hi", 1)) == 1024
+        assert len(await service.embed_query(uuid4(), "hi")) == 1024
         record.assert_awaited_once()
     assert calls == 3
     first, second = [call.args[0] for call in delays.await_args_list]
@@ -138,7 +137,7 @@ async def test_permanent_error_never_retried(status: int) -> None:
         provider = OpenAIEmbeddingProvider(http, SecretStr("mock"))
         service = EmbeddingService(provider, MemoryEmbeddingCache(), AsyncMock())
         with pytest.raises(EmbeddingError) as error:
-            await service.embed_query(uuid4(), "hello", 0)
+            await service.embed_query(uuid4(), "hello")
     assert "sensitive" not in str(error.value)
     assert calls == 1
 
@@ -160,10 +159,10 @@ async def test_timeout_cancels_attempt_and_releases_slot(monkeypatch: pytest.Mon
     with monkeypatch.context() as patch:
         patch.setattr(provider, "embed_query", hang)
         with pytest.raises(EmbeddingError):
-            await service.embed_query(uuid4(), "test", 0)
+            await service.embed_query(uuid4(), "test")
     assert attempts == 3
     async with asyncio.timeout(1):
-        assert len(await service.embed_query(uuid4(), "test", 0)) == 1024
+        assert len(await service.embed_query(uuid4(), "test")) == 1024
 
 
 async def test_voyage_distinguishes_inputs_and_sorts_by_index(fake_settings: Settings) -> None:

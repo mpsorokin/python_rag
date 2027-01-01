@@ -2,6 +2,7 @@
 
 from time import perf_counter
 
+from pydantic import TypeAdapter
 from sqlalchemy import Float, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,31 +15,86 @@ from app.modules.search.schemas import (
     StageTimings,
 )
 from app.modules.workspaces.dependencies import WorkspaceContext
+from app.modules.workspaces.errors import WorkspaceNotFoundError
 from app.modules.workspaces.models import Workspace
-from app.modules.workspaces.repository import get_workspace
 from app.modules.workspaces.schemas import WorkspaceSettings
+from app.providers.cache import keys
+from app.providers.cache.base import Cache, read_through
 from app.rag.embeddings import EmbeddingService
+
+_SETTINGS = TypeAdapter(WorkspaceSettings)
+_RESULT = TypeAdapter(tuple[list[SearchHit], bool])
 
 
 class VectorRetriever:
-    def __init__(self, session: AsyncSession, embeddings: EmbeddingService) -> None:
+    def __init__(
+        self, session: AsyncSession, embeddings: EmbeddingService, cache: Cache | None = None
+    ) -> None:
         self._session = session
         self._embeddings = embeddings
+        self._cache = cache
 
     async def retrieve(self, ctx: WorkspaceContext, body: SearchRequest) -> RetrievalResponse:
+        result, _ = await self.retrieve_with_settings(ctx, body)
+        return result
+
+    async def retrieve_with_settings(
+        self, ctx: WorkspaceContext, body: SearchRequest
+    ) -> tuple[RetrievalResponse, WorkspaceSettings]:
         start = perf_counter()
-        workspace = await get_workspace(self._session, ctx)
-        self._embeddings.check_model(workspace.embedding_model)
-        settings = WorkspaceSettings.model_validate(workspace.settings)
-        top_k = body.top_k or settings.retrieval_top_k
-        # Release the connection during external I/O.
+        # Never cache membership, the current index pointer or the settings revision.
+        row = (
+            await self._session.execute(
+                select(
+                    Workspace.embedding_model, Workspace.index_version, Workspace.settings_version
+                ).where(Workspace.id == ctx.workspace_id)
+            )
+        ).one_or_none()
         await self._session.commit()
-        before_embedding = perf_counter()
-        vector = await self._embeddings.embed_query(
-            ctx.workspace_id, body.query, workspace.index_version
+        if row is None:
+            raise WorkspaceNotFoundError
+        model, version, revision = row
+        self._embeddings.check_model(model)
+
+        async def load_settings() -> WorkspaceSettings:
+            raw = await self._session.scalar(
+                select(Workspace.settings).where(Workspace.id == ctx.workspace_id)
+            )
+            await self._session.commit()
+            if raw is None:
+                raise WorkspaceNotFoundError
+            return WorkspaceSettings.model_validate(raw)
+
+        settings = await read_through(
+            self._cache,
+            keys.workspace_settings(ctx.workspace_id, revision),
+            keys.SETTINGS_TTL,
+            _SETTINGS,
+            load_settings,
         )
+        top_k = body.top_k or settings.retrieval_top_k
+        options = {
+            "top_k": top_k,
+            "filters": body.filters.model_dump(mode="json"),
+            "mode": settings.search_mode,
+            "rerank": settings.reranking_enabled,
+        }
+        key = keys.retrieval(ctx.workspace_id, version, model, options, body.query)
+        embedding_time = 0.0
         before_search = perf_counter()
-        hits, fallback = await self._nearest(ctx, vector, body.filters, top_k)
+
+        async def load_hits() -> tuple[list[SearchHit], bool]:
+            nonlocal embedding_time
+            before_embedding = perf_counter()
+            vector = await self._embeddings.embed_query(ctx.workspace_id, body.query)
+            embedding_time = perf_counter() - before_embedding
+            result = await self._nearest(ctx, vector, body.filters, top_k)
+            await self._session.commit()
+            return result
+
+        hits, fallback = await read_through(
+            self._cache, key, keys.RETRIEVAL_TTL, _RESULT, load_hits
+        )
         end = perf_counter()
         return RetrievalResponse(
             items=hits,
@@ -46,11 +102,11 @@ class VectorRetriever:
             top_k=top_k,
             exact_fallback=fallback,
             timings_ms=StageTimings(
-                embedding=(before_search - before_embedding) * 1000,
-                retrieval=(end - before_search) * 1000,
+                embedding=embedding_time * 1000,
+                retrieval=(end - before_search - embedding_time) * 1000,
                 total=(end - start) * 1000,
             ),
-        )
+        ), settings
 
     async def _nearest(
         self, ctx: WorkspaceContext, vector: list[float], filters: SearchFilters, top_k: int

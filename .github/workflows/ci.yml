@@ -46,10 +46,33 @@ jobs:
   stack:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      EMBEDDING_PROVIDER: fake
     steps:
       - uses: actions/checkout@v7.0.1
       - run: cp .env.example .env
       - run: docker compose up -d --build --wait api
       - run: curl --fail --silent --show-error http://localhost:8000/health/ready
+      - name: Index a document through the Redis broker and Celery worker
+        run: |
+          docker compose exec -T api python - <<'PY'
+          import time
+          import httpx
+
+          with httpx.Client(base_url="http://127.0.0.1:8000/api/v1") as client:
+              credentials = {"email": "worker@example.com", "password": "ci-only-password"}
+              client.post("/auth/register", json=credentials).raise_for_status()
+              token = client.post("/auth/login", json=credentials).raise_for_status().json()["access_token"]
+              client.headers["Authorization"] = f"Bearer {token}"
+              workspace = client.post("/workspaces", json={"name": "CI"}).raise_for_status().json()["id"]
+              upload = client.post(f"/workspaces/{workspace}/documents", files={"file": ("sample.txt", b"sample")})
+              document = upload.raise_for_status().json()["id"]
+              for _ in range(45):
+                  job = client.get(f"/documents/{document}/status").raise_for_status().json()
+                  if job["status"] in ("ready", "failed"):
+                      break
+                  time.sleep(1)
+              assert job["status"] == "ready" and job["searchable"], job
+          PY
       - if: failure()
         run: docker compose logs

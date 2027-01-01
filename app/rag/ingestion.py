@@ -8,12 +8,13 @@ from itertools import batched
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import AppError
 from app.modules.documents.models import (
-    FINAL_STATUSES,
     Document,
     DocumentChunk,
     DocumentVersion,
@@ -21,8 +22,11 @@ from app.modules.documents.models import (
     JobStatus,
 )
 from app.modules.workspaces.models import Workspace
-from app.providers.embeddings.base import ModelMismatchError
-from app.providers.storage.base import FileStorage
+from app.providers.cache import keys
+from app.providers.cache.base import Cache
+from app.providers.embeddings.base import ModelMismatchError, TransientEmbeddingError
+from app.providers.storage.base import FileStorage, StorageUnavailableError
+from app.rag import jobs
 from app.rag.chunking.base import Chunk
 from app.rag.chunking.registry import create_chunker
 from app.rag.embeddings import EmbeddingService
@@ -38,10 +42,6 @@ MAX_CHUNKS = 50_000
 _INSERT_BATCH = 256
 
 
-class _JobAbandonedError(Exception):
-    """The job was superseded, or its document was deleted."""
-
-
 class IngestionService:
     def __init__(
         self,
@@ -49,33 +49,61 @@ class IngestionService:
         storage: FileStorage,
         embeddings: EmbeddingService,
         *,
-        max_parallel: int = 2,
+        cache: Cache | None = None,
     ) -> None:
         self._sessions = session_factory
         self._storage = storage
         self._embeddings = embeddings
-        # Parsing is CPU-bound and keeps whole files in memory.
-        self._slots = asyncio.Semaphore(max_parallel)
+        self._cache = cache
 
     async def run(self, job_id: UUID) -> None:
-        """Process a pending job. Any other job is left untouched, so repeats are harmless."""
-        async with self._slots:
-            try:
-                await self._process(job_id)
-            except _JobAbandonedError:
-                logger.info("ingestion_abandoned", extra={"job_id": job_id})
-            except AppError as exc:
-                logger.warning("ingestion_failed", extra={"job_id": job_id, "code": exc.code})
-                await self._fail(job_id, exc.code, exc.message)
-            except Exception:
-                logger.exception("ingestion_crashed", extra={"job_id": job_id})
-                await self._fail(job_id, "internal_error", "Internal error during processing")
-
-    async def _process(self, job_id: UUID) -> None:
-        job = await self._claim(job_id)
+        async with self._sessions.begin() as session:
+            job = await jobs.claim(session, job_id)
         if job is None:
             return
-        await self.stage(job)
+
+        try:
+            if job.attempts > jobs.MAX_ATTEMPTS:
+                await self._fail(job, "retry_limit", "Repeated interruption during indexing")
+                return
+            async with jobs.renew_lease(self._sessions, job):
+                await self._attempt(job)
+        except jobs.JobAbandonedError:
+            logger.info("ingestion_abandoned", extra={"job_id": job_id})
+
+    async def _attempt(self, job: IngestionJob) -> None:
+        try:
+            await self._progress(job, job.progress)
+            await self.stage(job)
+            await self._publish(job)
+        except jobs.JobAbandonedError:
+            raise
+        except (
+            TransientEmbeddingError,
+            StorageUnavailableError,
+            InterfaceError,
+            OperationalError,
+            ConnectionError,
+            TimeoutError,
+        ) as exc:
+            if job.attempts < jobs.MAX_ATTEMPTS:
+                delay = exc.retry_after if isinstance(exc, TransientEmbeddingError) else 0
+                async with self._sessions.begin() as session:
+                    await jobs.defer(session, job, delay)
+                logger.warning(
+                    "ingestion_deferred", extra={"job_id": job.id, "attempt": job.attempts}
+                )
+            elif isinstance(exc, AppError):
+                await self._fail(job, exc.code, exc.message)
+            else:
+                await self._fail(job, "retry_limit", "Repeated interruption during indexing")
+        except AppError as exc:
+            await self._fail(job, exc.code, exc.message)
+        except Exception:
+            logger.exception("ingestion_crashed", extra={"job_id": job.id})
+            await self._fail(job, "internal_error", "Internal error during processing")
+
+    async def _publish(self, job: IngestionJob) -> None:
         async with self._sessions.begin() as session:
             # Lock order everywhere: workspace, document, job.
             updated = await session.scalar(
@@ -90,7 +118,8 @@ class IngestionService:
             if updated is None:
                 raise ModelMismatchError
             await publish_version(session, job)
-        logger.info("ingestion_finished", extra={"job_id": job_id})
+        await self._progress(job, 100)
+        logger.info("ingestion_finished", extra={"job_id": job.id})
 
     async def stage(self, job: IngestionJob, *, changing_model: bool = False) -> None:
         """Build a version in bounded batches. Only publication makes it searchable."""
@@ -98,24 +127,20 @@ class IngestionService:
         if not changing_model:
             self._embeddings.check_model(model)
 
-        data = await self._storage.get(version.storage_key)
-        blocks = await asyncio.to_thread(_extract, file_format, data)
+        count = job.chunk_count
+        if count is None:
+            data = await self._storage.get(version.storage_key)
+            blocks = await asyncio.to_thread(_extract, file_format, data)
+            await self._advance(job, JobStatus.CHUNKING, 30)
+            chunks = await asyncio.to_thread(_split, version, blocks)
+            await self._store_chunks(job, chunks)
+            count = len(chunks)
 
-        await self._advance(job.id, JobStatus.CHUNKING, progress=30)
-        chunks = await asyncio.to_thread(_split, version, blocks)
-
-        await self._advance(job.id, JobStatus.EMBEDDING, progress=40)
-        await self._store_chunks(job, chunks)
-        await self._advance(job.id, JobStatus.PUBLISHING, progress=95)
-
-    async def _claim(self, job_id: UUID) -> IngestionJob | None:
-        async with self._sessions.begin() as session:
-            return await session.scalar(
-                update(IngestionJob)
-                .where(IngestionJob.id == job_id, IngestionJob.status == JobStatus.PENDING)
-                .values(status=JobStatus.EXTRACTING, progress=10, started_at=datetime.now(UTC))
-                .returning(IngestionJob)
-            )
+        # Only set chunk_count after all text batches have committed. From here a
+        # new worker can continue without fetching or parsing the file again.
+        await self._advance(job, JobStatus.EMBEDDING, max(40, job.progress), chunk_count=count)
+        await self._embed_missing(job, count)
+        await self._advance(job, JobStatus.PUBLISHING, 95)
 
     async def _load_version(self, job: IngestionJob) -> tuple[DocumentVersion, DocumentFormat, str]:
         async with self._sessions() as session:
@@ -127,44 +152,81 @@ class IngestionService:
             )
             row = result.one_or_none()
         if row is None:
-            raise _JobAbandonedError
+            raise jobs.JobAbandonedError
         return row[0], row[1], row[2]
 
-    async def _advance(self, job_id: UUID, status: JobStatus, progress: int) -> None:
+    async def _advance(
+        self, job: IngestionJob, status: JobStatus, progress: int, **values: Any
+    ) -> None:
         async with self._sessions.begin() as session:
-            await _update_active_job(session, job_id, status=status, progress=progress)
+            await jobs.advance(session, job, status=status, progress=progress, **values)
+        await self._progress(job, progress)
+
+    async def _progress(self, job: IngestionJob, progress: int) -> None:
+        if self._cache is not None:
+            await self._cache.set(
+                keys.progress(job.id, job.attempts), str(progress).encode(), keys.PROGRESS_TTL
+            )
 
     async def _store_chunks(self, job: IngestionJob, chunks: Sequence[Chunk]) -> None:
-        """The rows stay invisible until the document points to this version."""
+        statement = insert(DocumentChunk).on_conflict_do_nothing(
+            index_elements=[DocumentChunk.document_version_id, DocumentChunk.chunk_index]
+        )
         for batch in batched(enumerate(chunks), _INSERT_BATCH):
-            vectors = await self._embeddings.embed_documents(
-                job.workspace_id, [chunk.content for _, chunk in batch]
-            )
-            rows = [
-                {
-                    **_chunk_row(job, index, chunk),
-                    "embedding": vector,
-                    "embedding_model": self._embeddings.model_name,
-                }
-                for (index, chunk), vector in zip(batch, vectors, strict=True)
-            ]
+            rows = [_chunk_row(job, index, chunk) for index, chunk in batch]
             async with self._sessions.begin() as session:
                 await _lock_document(session, job)
-                await _update_active_job(
-                    session, job.id, progress=40 + 50 * (batch[-1][0] + 1) // len(chunks)
-                )
-                await session.execute(insert(DocumentChunk), rows)
+                await jobs.lock_attempt(session, job)
+                await session.execute(statement, rows)
 
-    async def _fail(self, job_id: UUID, code: str, message: str) -> None:
+    async def _embed_missing(self, job: IngestionJob, total: int) -> None:
+        model = self._embeddings.model_name
+        cursor = -1
+        while True:
+            async with self._sessions() as session:
+                rows = (
+                    await session.execute(
+                        select(DocumentChunk.id, DocumentChunk.content, DocumentChunk.chunk_index)
+                        .where(
+                            DocumentChunk.document_version_id == job.document_version_id,
+                            DocumentChunk.chunk_index > cursor,
+                            DocumentChunk.embedding_model.is_distinct_from(model),
+                        )
+                        .order_by(DocumentChunk.chunk_index)
+                        .limit(_INSERT_BATCH)
+                    )
+                ).all()
+            if not rows:
+                break
+            vectors = await self._embeddings.embed_documents(
+                job.workspace_id, [row.content for row in rows]
+            )
+            values = [
+                {"id": row.id, "embedding": vector, "embedding_model": model}
+                for row, vector in zip(rows, vectors, strict=True)
+            ]
+            cursor = rows[-1].chunk_index
+            async with self._sessions.begin() as session:
+                await _lock_document(session, job)
+                await jobs.lock_attempt(session, job)
+                await session.execute(update(DocumentChunk), values)
+            await self._progress(job, 40 + 50 * (cursor + 1) // total)
+
+    async def _fail(self, job: IngestionJob, code: str, message: str) -> None:
         async with self._sessions.begin() as session:
-            await fail_version(session, job_id, code, message)
+            progress = await fail_version(session, job, code, message)
+        if progress is None:
+            raise jobs.JobAbandonedError
+        await self._progress(job, progress)
+        logger.warning("ingestion_failed", extra={"job_id": job.id, "code": code})
 
 
 async def publish_version(session: AsyncSession, job: IngestionJob) -> None:
     await _lock_document(session, job)
-    await _update_active_job(
+    await jobs.advance(
         session,
-        job.id,
+        job,
+        locked_until=None,
         status=JobStatus.READY,
         progress=100,
         finished_at=datetime.now(UTC),
@@ -182,22 +244,28 @@ async def publish_version(session: AsyncSession, job: IngestionJob) -> None:
     )
 
 
-async def fail_version(session: AsyncSession, job_id: UUID, code: str, message: str) -> None:
-    failed_version = await session.scalar(
+async def fail_version(
+    session: AsyncSession, job: IngestionJob, code: str, message: str
+) -> int | None:
+    progress = await session.scalar(
         update(IngestionJob)
-        .where(IngestionJob.id == job_id, IngestionJob.status.not_in(FINAL_STATUSES))
+        .where(jobs.owned(job))
         .values(
             status=JobStatus.FAILED,
+            locked_until=None,
             error_code=code,
             error_message=message,
             finished_at=datetime.now(UTC),
         )
-        .returning(IngestionJob.document_version_id)
+        .returning(IngestionJob.progress)
     )
-    if failed_version is not None:
+    if progress is not None:
         await session.execute(
-            delete(DocumentChunk).where(DocumentChunk.document_version_id == failed_version)
+            delete(DocumentChunk).where(
+                DocumentChunk.document_version_id == job.document_version_id
+            )
         )
+    return progress
 
 
 async def _lock_document(session: AsyncSession, job: IngestionJob) -> None:
@@ -205,18 +273,7 @@ async def _lock_document(session: AsyncSession, job: IngestionJob) -> None:
         select(Document.id).where(Document.id == job.document_id).with_for_update()
     )
     if locked is None:
-        raise _JobAbandonedError
-
-
-async def _update_active_job(session: AsyncSession, job_id: UUID, **values: Any) -> None:
-    updated = await session.scalar(
-        update(IngestionJob)
-        .where(IngestionJob.id == job_id, IngestionJob.status.not_in(FINAL_STATUSES))
-        .values(**values)
-        .returning(IngestionJob.id)
-    )
-    if updated is None:
-        raise _JobAbandonedError
+        raise jobs.JobAbandonedError
 
 
 def _extract(file_format: DocumentFormat, data: bytes) -> list[Block]:

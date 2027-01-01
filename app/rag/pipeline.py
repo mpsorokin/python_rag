@@ -21,8 +21,8 @@ from app.modules.search.schemas import (
     SearchRequest,
 )
 from app.modules.workspaces.dependencies import WorkspaceContext
-from app.modules.workspaces.repository import get_workspace
 from app.modules.workspaces.schemas import WorkspaceSettings
+from app.providers.cache.base import Cache, RequestCache
 from app.providers.llm.base import GenerationOptions, LLMResult, StopReason
 from app.rag.citations import check_citations, split_refusal
 from app.rag.context import Context, ContextBuilder, Source
@@ -44,9 +44,9 @@ class RagPipeline:
         embeddings: EmbeddingService,
         llm: LLMService,
         settings: Settings,
+        cache: Cache,
     ) -> None:
-        self._session = session
-        self._retriever = VectorRetriever(session, embeddings)
+        self._retriever = VectorRetriever(session, embeddings, cache)
         self._llm = llm
         self._prompt = load_prompt(ANSWER_PROMPT)
         self._builder = ContextBuilder(settings.token_budget, self._prompt)
@@ -57,14 +57,10 @@ class RagPipeline:
     async def ask(self, ctx: WorkspaceContext, body: AskRequest) -> AskResponse:
         start = perf_counter()
         self._builder.check_question(body.question)
-        workspace = await get_workspace(self._session, ctx)
-        settings = WorkspaceSettings.model_validate(workspace.settings)
-
         with self._stage("retrieval"):
             search = SearchRequest(query=body.question, filters=body.filters)
-            hits = (await self._retriever.retrieve(ctx, search)).items
-            # Return the connection to the pool before the slow model call.
-            await self._session.commit()
+            result_set, settings = await self._retriever.retrieve_with_settings(ctx, search)
+            hits = result_set.items
         with self._stage("context"):
             context = self._builder.build(hits, settings.context_top_k)
 
@@ -169,9 +165,9 @@ def _to_response(source: Source) -> AnswerSource:
 
 
 async def get_pipeline(
-    request: Request, session: Session, embeddings: Embeddings, llm: LLM
+    request: Request, session: Session, embeddings: Embeddings, llm: LLM, cache: RequestCache
 ) -> RagPipeline:
-    return RagPipeline(session, embeddings, llm, request.app.state.settings)
+    return RagPipeline(session, embeddings, llm, request.app.state.settings, cache)
 
 
 Pipeline = Annotated[RagPipeline, Depends(get_pipeline)]

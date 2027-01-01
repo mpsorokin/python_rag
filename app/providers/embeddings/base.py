@@ -10,6 +10,12 @@ class EmbeddingError(AppError):
     code = "embedding_unavailable"
 
 
+class TransientEmbeddingError(EmbeddingError):
+    def __init__(self, retry_after: float = 0) -> None:
+        super().__init__("Embedding provider temporarily unavailable")
+        self.retry_after = retry_after
+
+
 class ModelMismatchError(AppError):
     status_code = 409
     code = "embedding_model_mismatch"

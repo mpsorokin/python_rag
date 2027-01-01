@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     redis_host: str = "127.0.0.1"
     redis_port: int = 6379
     redis_password: SecretStr
+    redis_broker_db: int = Field(default=0, ge=0)
+    redis_cache_db: int = Field(default=1, ge=0)
 
     s3_endpoint_url: str
     s3_region: str = "us-east-1"
@@ -77,6 +79,12 @@ class Settings(BaseSettings):
     token_budget: TokenBudget = TokenBudget()
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
+
+    @model_validator(mode="after")
+    def separate_redis_databases(self) -> Self:
+        if self.redis_broker_db == self.redis_cache_db:
+            raise ValueError("Redis broker and cache require separate databases")
+        return self
 
     @model_validator(mode="after")
     def check_embedding_provider(self) -> Self:

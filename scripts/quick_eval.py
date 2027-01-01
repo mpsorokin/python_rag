@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 
 from app.core.config import Settings, get_settings
 from app.db.session import create_engine, create_session_factory
-from app.modules.documents.models import DocumentChunk, IngestionJob
+from app.modules.documents.models import DocumentChunk, IngestionJob, JobStatus
 from app.modules.documents.service import create_document
 from app.modules.documents.uploads import IncomingFile
 from app.modules.search.schemas import SearchRequest
@@ -84,8 +84,9 @@ async def run(settings: Settings, corpus: dict[str, bytes]) -> None:
             await ingestion.run(job_id)
             async with sessions() as session:
                 job = await session.get_one(IngestionJob, job_id)
-            if job.error_code:
-                raise SystemExit(f"Indexing {name} failed: {job.error_message}")
+            if job.status != JobStatus.READY:
+                reason = job.error_message or "temporary failure, retry the evaluation later"
+                raise SystemExit(f"Indexing {name} failed: {reason}")
 
         try:
             for name, data in corpus.items():

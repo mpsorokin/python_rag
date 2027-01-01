@@ -162,6 +162,11 @@ class IngestionJob(Base):
             unique=True,
             postgresql_where=text("status NOT IN ('ready', 'failed')"),
         ),
+        Index(
+            "ix_ingestion_jobs_dispatch",
+            "dispatch_after",
+            postgresql_where=text("status NOT IN ('ready', 'failed')"),
+        ),
     )
 
     id: Mapped[PrimaryKey]
@@ -172,6 +177,14 @@ class IngestionJob(Base):
         text_enum(JobStatus, "status"), default=JobStatus.PENDING
     )
     progress: Mapped[int] = mapped_column(SmallInteger, default=0)
+    # Each claim increments the attempt number. Older owners can no longer write.
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    chunk_count: Mapped[int | None]
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_after: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now() + interval '1 minute'")
+    )
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None]
     created_at: Mapped[CreatedAt]

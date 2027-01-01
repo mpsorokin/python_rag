@@ -1,11 +1,11 @@
 """Batch, cache and meter embedding calls for both indexing and retrieval."""
 
 import asyncio
+import math
 import random
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from hashlib import sha256
 from itertools import batched
 from time import perf_counter
 from typing import Annotated
@@ -13,21 +13,27 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, Request
+from pydantic import Field, FiniteFloat, TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.modules.usage.models import LLMUsage
 from app.modules.usage.service import UsageRecorder, usage_recorder
+from app.providers.cache import keys
+from app.providers.cache.base import Cache, read_through
 from app.providers.embeddings.base import (
     EmbeddingBatch,
     EmbeddingError,
     EmbeddingProvider,
     ModelMismatchError,
+    TransientEmbeddingError,
 )
 from app.providers.embeddings.cache import EmbeddingCache, MemoryEmbeddingCache
 from app.providers.embeddings.providers import InputType, create_provider
 from app.rag.tokens import count_tokens
+
+_VECTOR = TypeAdapter(Annotated[list[FiniteFloat], Field(min_length=1024, max_length=1024)])
 
 
 class EmbeddingInputError(AppError):
@@ -39,7 +45,8 @@ def _retry_after(header: str | None) -> float:
     if header is None:
         return 0
     try:
-        return max(0.0, float(header))
+        seconds = float(header)
+        return max(0.0, seconds) if math.isfinite(seconds) else 0
     except ValueError:
         try:
             return (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds()
@@ -57,9 +64,11 @@ class EmbeddingService:
         concurrency: int = 4,
         batch_tokens: int = 32_000,
         timeout: float = 20,
+        query_cache: Cache | None = None,
     ) -> None:
         self.provider = provider
         self._cache = cache
+        self._query_cache = query_cache
         self._record = record
         self._slots = asyncio.Semaphore(concurrency)
         self._concurrency = concurrency
@@ -74,20 +83,34 @@ class EmbeddingService:
         if model != self.model_name:
             raise ModelMismatchError
 
+    async def embed_query(self, workspace_id: UUID, text: str) -> list[float]:
+        key = keys.embedding(
+            workspace_id, self.model_name, self.provider.dimensions, text, query=True
+        )
+
+        async def load() -> list[float]:
+            await asyncio.to_thread(self._check_length, text)
+            return (await self._fetch(workspace_id, {key: text}, "query"))[key]
+
+        if self._query_cache is not None:
+            return await read_through(self._query_cache, key, keys.QUERY_TTL, _VECTOR, load)
+        # Standalone scripts can run without a Redis client.
+        cached = await self._cache.get(key)
+        if cached is None:
+            cached = await load()
+            await self._cache.put(key, cached)
+        return cached
+
     async def embed_documents(self, workspace_id: UUID, texts: list[str]) -> list[list[float]]:
-        return await self._embed(workspace_id, texts, "document")
-
-    async def embed_query(self, workspace_id: UUID, text: str, index_version: int) -> list[float]:
-        return (await self._embed(workspace_id, [text], "query", index_version))[0]
-
-    async def _embed(
-        self, workspace_id: UUID, texts: list[str], kind: InputType, version: int = 0
-    ) -> list[list[float]]:
-        prefix = f"{workspace_id}:{self.model_name}:{self.provider.dimensions}:{kind}:{version}"
-        keys = [f"{prefix}:{sha256(text.encode()).hexdigest()}" for text in texts]
+        digests = [
+            keys.embedding(
+                workspace_id, self.model_name, self.provider.dimensions, text, query=False
+            )
+            for text in texts
+        ]
         found: dict[str, list[float]] = {}
         missing: dict[str, str] = {}
-        for key, text in zip(keys, texts, strict=True):
+        for key, text in zip(digests, texts, strict=True):
             if key in found or key in missing:
                 continue
             cached = await self._cache.get(key)
@@ -101,22 +124,28 @@ class EmbeddingService:
             for group in batched(batches, self._concurrency):
                 # Finish metering outstanding requests even if another batch fails.
                 results = await asyncio.gather(
-                    *(self._fetch(workspace_id, batch, kind) for batch in group),
+                    *(self._fetch(workspace_id, batch, "document") for batch in group),
                     return_exceptions=True,
                 )
                 for result in results:
                     if isinstance(result, BaseException):
                         raise result
+                    for key, vector in result.items():
+                        await self._cache.put(key, vector)
                     found.update(result)
-        return [found[key] for key in keys]
+        return [found[key] for key in digests]
+
+    def _check_length(self, text: str) -> int:
+        tokens = count_tokens(text)
+        if tokens > min(self.provider.max_input_tokens, self._batch_tokens):
+            raise EmbeddingInputError("Text exceeds the embedding token limit")
+        return tokens
 
     def _batches(self, missing: dict[str, str]) -> Iterator[dict[str, str]]:
         batch: dict[str, str] = {}
         total = 0
         for key, text in missing.items():
-            tokens = count_tokens(text)
-            if tokens > min(self.provider.max_input_tokens, self._batch_tokens):
-                raise EmbeddingInputError("Text exceeds the embedding token limit")
+            tokens = self._check_length(text)
             if len(batch) >= self.provider.max_batch or total + tokens > self._batch_tokens:
                 yield batch
                 batch, total = {}, 0
@@ -142,10 +171,7 @@ class EmbeddingService:
                     latency_ms=round((perf_counter() - start) * 1000),
                 )
             )
-        vectors = dict(zip(batch, result.vectors, strict=True))
-        for key, vector in vectors.items():
-            await self._cache.put(key, vector)
-        return vectors
+        return dict(zip(batch, result.vectors, strict=True))
 
     async def _request(self, texts: list[str], kind: InputType) -> EmbeddingBatch:
         for attempt in range(3):
@@ -176,11 +202,15 @@ class EmbeddingService:
                 break
             jitter = random.uniform(0, 0.25)  # noqa: S311 - retry jitter only
             await asyncio.sleep(max(retry_after, 0.25 * 2**attempt + jitter))
-        raise EmbeddingError("Embedding provider temporarily unavailable")
+        raise TransientEmbeddingError(retry_after)
 
 
 def create_embeddings(
-    settings: Settings, client: httpx.AsyncClient, sessions: async_sessionmaker[AsyncSession]
+    settings: Settings,
+    client: httpx.AsyncClient,
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    query_cache: Cache | None = None,
 ) -> EmbeddingService:
     return EmbeddingService(
         create_provider(settings, client),
@@ -189,6 +219,7 @@ def create_embeddings(
         concurrency=settings.embedding_concurrency,
         batch_tokens=settings.embedding_batch_tokens,
         timeout=settings.embedding_timeout_seconds,
+        query_cache=query_cache,
     )
 
 

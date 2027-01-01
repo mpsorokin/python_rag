@@ -11,11 +11,12 @@ from app.modules.documents import repository, service
 from app.modules.documents.dependencies import (
     DocumentAdminContext,
     DocumentViewerContext,
-    Ingestion,
+    JobDispatcher,
 )
 from app.modules.documents.schemas import ChunkResponse, DocumentResponse, DocumentStatusResponse
 from app.modules.documents.uploads import receive_file
 from app.modules.workspaces.dependencies import MemberContext, ViewerContext
+from app.providers.cache.base import RequestCache
 from app.providers.storage.base import discard_files
 from app.providers.storage.dependencies import Storage
 
@@ -51,14 +52,14 @@ async def upload_document(
     user: CurrentUser,
     session: Session,
     storage: Storage,
-    ingestion: Ingestion,
+    dispatch: JobDispatcher,
     background: BackgroundTasks,
 ) -> DocumentResponse:
     # Do not hold a database connection while a slow client sends the file.
     await session.commit()
     async with receive_file(request) as upload:
         document, job_id = await service.create_document(session, storage, ctx, user.id, upload)
-    background.add_task(ingestion.run, job_id)
+    background.add_task(dispatch, job_id)
     return document
 
 
@@ -99,11 +100,11 @@ async def reindex_document(
     document_id: UUID,
     ctx: DocumentAdminContext,
     session: Session,
-    ingestion: Ingestion,
+    dispatch: JobDispatcher,
     background: BackgroundTasks,
 ) -> DocumentResponse:
     document, job_id = await service.reindex_document(session, ctx, document_id)
-    background.add_task(ingestion.run, job_id)
+    background.add_task(dispatch, job_id)
     return document
 
 
@@ -116,6 +117,6 @@ async def list_chunks(
 
 @router.get("/documents/{document_id}/status", summary="Ход последней индексации")
 async def get_status(
-    document_id: UUID, ctx: DocumentViewerContext, session: Session
+    document_id: UUID, ctx: DocumentViewerContext, session: Session, cache: RequestCache
 ) -> DocumentStatusResponse:
-    return await repository.get_status(session, ctx, document_id)
+    return await repository.get_status(session, ctx, document_id, cache)

@@ -14,7 +14,7 @@ cp .env.example .env
 docker compose up -d --build --wait api
 ```
 
-The `init` service applies Alembic migrations and creates the S3 bucket before the API starts. If you are updating an existing `.env`, add `JWT_SECRET`. To generate a random value, run `python -c "import secrets; print(secrets.token_urlsafe(48))"`. The example key is rejected in production.
+The `init` service applies Alembic migrations and creates the S3 bucket before the API and Celery worker start. Compose also starts one `beat` scheduler for recovery and cleanup. If you are updating an existing `.env`, add `JWT_SECRET`. To generate a random value, run `python -c "import secrets; print(secrets.token_urlsafe(48))"`. The example key is rejected in production.
 
 - API documentation: http://localhost:8000/docs
 - Dependency status: http://localhost:8000/health/ready
@@ -31,7 +31,7 @@ If a port is taken, change `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` or `S3_PORT
 
 **Cloud providers receive document chunks and search queries.** Only upload text approved for that provider. See [data handling](docs/security.md). A MiniMax key cannot be used for either embedding API. Without the selected key, development servers still start, indexing fails at the embedding stage and searches return `503`. Production rejects missing keys and `fake`.
 
-Both providers return 1024 coordinates. Each successful API batch records actual tokens, latency and estimated USD cost at list prices in `llm_usage`. The process caches up to 512 embeddings for 24 hours, separated by workspace, model and input type. Query keys also include the index version. Cached results and test hashes incur no provider calls.
+Both providers return 1024 coordinates. Each successful API batch records actual tokens, latency and estimated USD cost at list prices in `llm_usage`. Document embeddings can be reused within an indexing task. Redis stores query vectors for 24 hours per workspace, model, dimension and query digest. Reindexing can reuse the same query vector.
 
 ### Answer models
 
@@ -76,7 +76,7 @@ curl -H "Authorization: Bearer <access_token>" -F file=@guide.pdf \
   http://localhost:8000/api/v1/workspaces/<workspace_id>/documents
 ```
 
-The API responds with `202` right away, then extracts the text, splits it into chunks and embeds them in the background. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the published version.
+The API commits the file reference and job, returns `202` and sends the job ID to Celery. A worker extracts the text, splits it into chunks and embeds them. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the published version.
 
 - Supported formats are TXT, Markdown, PDF with a text layer, DOCX and HTML, up to 25 MB. The content must match the extension, otherwise the response is `415`. For older text files, the CP1251, KOI8-R and CP866 encodings are detected.
 - Uploading the same file to a workspace again returns `409` and the `document_id` of the existing document.
@@ -95,7 +95,13 @@ Chunking is configured in the workspace settings: `chunk_strategy`, `chunk_size`
 
 New settings apply to subsequent uploads. To apply them to an existing document, call `POST /documents/{document_id}/reindex`. The previous version stays available until the new one is ready, and remains in place if reindexing fails.
 
-Processing currently runs inside the API process, so a restart interrupts unfinished jobs. The affected document stays in an intermediate status and has to be reindexed.
+### Job recovery
+
+PostgreSQL owns the final status. A worker claims a job for 60 seconds and renews the lease every 20 seconds. Each write checks the attempt number and lease. The worker limits database transactions to 45 seconds so that a broken connection cannot hold a row lock indefinitely. Once the source has been split, a new attempt reads the stored chunks and embeds only those still missing a compatible vector. A provider call interrupted before its batch commits may be billed again.
+
+Beat requests a scan every 10 seconds. The scanner resends jobs with expired leases, retries that are due and pending uploads that have gone unclaimed for a minute. Temporary provider and storage failures get up to four job attempts with delays of 10, 20 and 40 seconds or a longer provider `Retry-After`. Bad input fails immediately. Redis holds per-attempt progress for an hour. When it is unavailable, the status endpoint shows the latest stage saved in PostgreSQL.
+
+Keep one scheduler running. Inspect processing with `docker compose logs -f worker beat`. After a worker interruption, start it with `docker compose start worker` and poll the existing job. An hourly cleanup removes obsolete chunks and unreferenced upload objects older than one day. Use a dedicated S3 bucket for each deployment.
 
 ## Vector search
 
@@ -108,6 +114,10 @@ Any workspace member can send a query to `POST /workspaces/{workspace_id}/search
 Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`. All search endpoints currently use vector search regardless of the future hybrid search setting.
 
 Send the same request to `POST /workspaces/{workspace_id}/retrieve` for the effective model, `top_k`, stage durations in `timings_ms` and the `exact_fallback` flag. If filtering yields fewer than `top_k` rows, the retriever repeats the query with exact ordering over eligible chunks. See the [pgvector measurements and query plans](docs/benchmarks/vector-index.md).
+
+The API checks membership and reads current versions from PostgreSQL before using Redis. Workspace settings and retrieval results expire after five minutes. Publishing or deleting a document increments the index version, so the next search uses a new key. Changes to workspace settings have their own revision. Concurrent requests share a lock per key. A retrieval cache hit reports zero embedding time. Generated answers are never cached.
+
+Compose uses Redis database 0 for Celery and 1 for the cache (`REDIS_BROKER_DB` and `REDIS_CACHE_DB`). The server uses `noeviction`. If Redis goes down, searches bypass the cache, readiness reports the outage and new indexing jobs wait in PostgreSQL for recovery.
 
 ### Upgrading an existing workspace
 
@@ -169,8 +179,11 @@ uv sync
 docker compose up -d --wait postgres redis s3
 uv run alembic upgrade head
 uv run python -m scripts.init_storage
+docker compose up -d --build --wait worker beat
 uv run uvicorn app.main:create_app --factory --reload
 ```
+
+Rebuild the worker after changing ingestion code. For local debugging on Windows, stop the Compose worker and run `uv run celery -A app.workers.celery_app:app worker --pool=solo -l INFO`. The normal prefork worker runs in Docker.
 
 Run the checks with these commands:
 

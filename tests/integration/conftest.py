@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Iterator
 from typing import TYPE_CHECKING, BinaryIO
+from uuid import UUID
 
 import pytest
 from alembic import command
@@ -57,6 +58,18 @@ class TrackingStorage(S3FileStorage):
         await super().put(key, file)
 
 
+def use_inline_worker(app: FastAPI) -> None:
+    """Keep the test transaction visible to ingestion without publishing to the real queue."""
+    app.state.ingestion = IngestionService(
+        app.state.session_factory, app.state.storage, app.state.embeddings, cache=app.state.cache
+    )
+
+    async def dispatch(job_id: UUID) -> None:
+        await app.state.ingestion.run(job_id)
+
+    app.state.dispatch = dispatch
+
+
 @pytest.fixture
 async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterator[FastAPI]:
     app = create_app(db_settings)
@@ -67,9 +80,7 @@ async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterat
         )
         storage = TrackingStorage(s3, db_settings.s3_bucket)
         app.state.storage = storage
-        app.state.ingestion = IngestionService(
-            app.state.session_factory, storage, app.state.embeddings
-        )
+        use_inline_worker(app)
         app.state.llm = LLMService(
             create_llm(db_settings), usage_recorder(app.state.session_factory)
         )

@@ -76,6 +76,7 @@ async def update_workspace(
             ]
             raise RequestValidationError(errors) from exc
         workspace.settings = settings.model_dump(mode="json")
+        workspace.settings_version += 1
     if "name" in body:
         workspace.name = body["name"]
     await session.commit()
