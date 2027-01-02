@@ -26,13 +26,15 @@ import { Live } from './api/live'
 import { Client } from './api/client'
 import { Demo, sample } from './demo'
 import { Context, titles, type PageName } from './hub'
-import { roles, processing, type Chat, type Doc, type Workspace, type User } from './types'
+import { admin, roles, processing, type Chat, type Doc, type Workspace, type User } from './types'
 import { ErrorBox, IconButton, Loading, Modal, Tabs } from './ui'
 import { ChatPage } from './Chat'
 import { Appearance } from './Appearance'
 import { Documents, Upload, Preview } from './Documents'
 import { SearchPage, Lab } from './Search'
-import { AnalyticsPage, SettingsPage } from './Workspace'
+import { SettingsPage } from './Workspace'
+import { Dashboard } from './Dashboard'
+import { emptyStats, addAnswer } from './stats'
 
 type SessionProps = {
   client?: Client
@@ -162,7 +164,7 @@ export function App(props: SessionProps) {
           key={workspace.id}
           workspace={workspace}
           client={client}
-          email={profile.data?.email}
+          user={profile.data}
           account={openAccount}
           spaces={openSpaces}
         />
@@ -245,6 +247,11 @@ export function App(props: SessionProps) {
         <Modal title="Мой профиль" close={close}>
           <div className="stack">
             <p className="wrap-anywhere">{profile.data?.email}</p>
+            {workspace && (
+              <p className="hint">
+                {workspace.name} · {roles[workspace.role]}
+              </p>
+            )}
             <ErrorBox error={profile.error || logout.error} />
             <button
               className="secondary"
@@ -273,11 +280,13 @@ const nav = [
 type ShellProps = {
   workspace: Workspace
   client?: Client
-  email?: string
+  user?: User
   account: () => void
   spaces: () => void
 }
-function Shell({ workspace, client, email, account, spaces }: ShellProps) {
+function Shell({ workspace, client, user, account, spaces }: ShellProps) {
+  const email = user?.email
+  const [stats, setStats] = useState(emptyStats)
   const cache = useQueryClient()
   const [api] = useState(() => (client ? new Live(client, workspace.id) : new Demo()))
   const [route, setRoute] = useState<{ page: PageName; chat?: string; doc?: string; key: number }>({
@@ -294,6 +303,8 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
   const side = useRef<HTMLElement>(null)
   const small = () => window.matchMedia('(max-width: 800px)').matches
   const { page, chat } = route
+  const dashboardTitle = admin(workspace) ? 'Админка' : titles.analytics
+  const pageTitle = page === 'analytics' ? dashboardTitle : titles[page]
   const docs = useQuery({
     queryKey: ['docs', workspace.id],
     queryFn: () => api.documents(),
@@ -351,8 +362,8 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
     }
   }, [toast])
   useEffect(() => {
-    document.title = titles[page] + ' · KnowledgeHub'
-  }, [page])
+    document.title = pageTitle + ' · KnowledgeHub'
+  }, [pageTitle])
   function chatAction(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const title = String(new FormData(e.currentTarget).get('title') || '').trim()
@@ -366,6 +377,8 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
     <Context.Provider
       value={{
         workspace,
+        userId: user?.id,
+        recordAnswer: (answer) => setStats((prev) => addAnswer(prev, answer)),
         api,
         docs: files,
         docsLoading: docs.isPending,
@@ -428,7 +441,7 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
                 onClick={() => go(key)}
               >
                 <Icon />
-                {titles[key]}
+                {key === 'analytics' ? dashboardTitle : titles[key]}
                 {key === 'documents' && <span className="count">{files.length}</span>}
               </button>
             ))}
@@ -501,7 +514,7 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
               <PanelLeft size={19} />
             </IconButton>
             <div className="mx-1 h-[18px] border-l border-line" />
-            <span className="truncate font-semibold">{active?.title || titles[page]}</span>
+            <span className="truncate font-semibold">{active?.title || pageTitle}</span>
             <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
               {api.demo && (
                 <>
@@ -552,7 +565,7 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
             {page === 'documents' && <Documents />}
             {page === 'search' && <SearchPage />}
             {page === 'lab' && <Lab />}
-            {page === 'analytics' && <AnalyticsPage />}
+            {page === 'analytics' && <Dashboard stats={stats} />}
             {page === 'settings' && <SettingsPage />}
           </div>
         </main>
@@ -572,7 +585,7 @@ function Shell({ workspace, client, email, account, spaces }: ShellProps) {
             </p>
             <p>
               «Поиск» показывает фрагменты без генерации. «Лаборатория» сравнивает два варианта
-              поиска. В аналитике можно проверить объём базы.
+              поиска. Раздел «{dashboardTitle}» показывает состояние базы и статистику сеанса.
             </p>
             <p className="text-muted">
               Enter отправляет вопрос, Shift + Enter добавляет строку, Ctrl + K открывает новый чат.

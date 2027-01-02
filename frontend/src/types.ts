@@ -32,6 +32,7 @@ export type Workspace = {
   data_recipients: string[]
 }
 export type User = { email: string; id: string; email_verified: boolean }
+export type Member = { user_id: string; email: string; role: Role; email_verified: boolean }
 export type Doc = {
   id: string
   filename: string
@@ -133,16 +134,23 @@ export type Budget = { limit_usd: string; spent_usd: string; status: string }
 export type Usage = {
   total: { calls: number; input_tokens: number; output_tokens: number; cost_usd: string }
   budget: { day: Budget; month: Budget; reserved_usd: string }
-  items: { day: string; operation: string; model: string; calls: number; cost_usd: string }[]
+  items: {
+    day: string
+    calls: number
+    input_tokens: number
+    output_tokens: number
+    cost_usd: string
+  }[]
 }
 export type Analytics = {
   feedback: { positive: number; negative: number }
-  storage: { documents: number; size_bytes: number; max_size_bytes: number }
+  storage: { documents: number; max_documents: number; size_bytes: number; max_size_bytes: number }
   operations: {
     day: string
     operation: string
     model: string
     calls: number
+    latency_p50_ms: number
     latency_p95_ms: number
   }[]
   chats: { day: string; replies: Record<string, number> }[]
@@ -166,6 +174,8 @@ export type Audit = {
   action: string
   result: string
   actor_id: string | null
+  request_id: string | null
+  object_id: string | null
 }
 export const admin = (workspace: Workspace) => ['owner', 'admin'].includes(workspace.role)
 export const processing = (doc: Doc) => !['ready', 'failed'].includes(doc.status)

@@ -12,6 +12,7 @@ import {
   MessageSquareOff,
   Paperclip,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -140,7 +141,7 @@ function Assistant({
   chat?: string
   locked: boolean
 }) {
-  const { api, openDoc, docs, notify } = useHub()
+  const { api, openDoc, docs, notify, recordAnswer } = useHub()
   const cache = useQueryClient()
   const [source, setSource] = useState<Source>()
   const [review, setReview] = useState(false)
@@ -148,7 +149,7 @@ function Assistant({
   const change = useMutation({
     mutationFn: async (action: number | 'regenerate' | { correction?: string }) => {
       if (typeof action === 'number') await api.feedback(m.id, action)
-      else if (action === 'regenerate') await api.regenerate(m.id)
+      else if (action === 'regenerate') recordAnswer(await api.regenerate(m.id))
       else await api.review(m.id, action.correction)
     },
     onSuccess: () => setReview(false),
@@ -183,7 +184,13 @@ function Assistant({
         {text.split(/(\[\d+\])/g).map((part, i) => {
           const source = m.sources.find((s) => '[' + s.source_id + ']' === part)
           return source ? (
-            <button className="citation" key={i} onClick={() => setSource(source)}>
+            <button
+              className="citation"
+              key={i}
+              title={source.filename}
+              aria-label={'Источник ' + source.source_id + ' · ' + source.filename}
+              onClick={() => setSource(source)}
+            >
               {source.source_id}
             </button>
           ) : (
@@ -200,7 +207,12 @@ function Assistant({
       {!!m.sources.length && (
         <div className="mt-4 flex flex-wrap gap-2">
           {m.sources.map((s) => (
-            <button key={s.source_id} className="source-button" onClick={() => setSource(s)}>
+            <button
+              key={s.source_id}
+              title={s.filename}
+              className="source-button"
+              onClick={() => setSource(s)}
+            >
               <span className="citation">{s.source_id}</span>
               <FileText size={14} />
               <span className="truncate">{s.filename}</span>
@@ -323,6 +335,25 @@ function Assistant({
   )
 }
 
+function Waiting({ phase }: { phase: string }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = performance.now()
+    const timer = setInterval(
+      () => setSeconds(Math.floor((performance.now() - start) / 1000)),
+      1000,
+    )
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <div className="flex items-center gap-3 text-muted">
+      <img src="/mark.svg" className="animate-pulse" width={26} alt="" />
+      <span role="status">{phase}</span>
+      {seconds > 0 && <span className="text-xs tabular-nums">{seconds} с</span>}
+    </div>
+  )
+}
+
 type Pending = { question: string; text: string; phase: string }
 export function ChatPage({
   id,
@@ -333,11 +364,12 @@ export function ChatPage({
   filter?: string
   onCreated: (id: string) => void
 }) {
-  const { api, workspace, docs, docsLoading, docsError, upload, notify } = useHub()
+  const { api, workspace, docs, docsLoading, docsError, upload, notify, recordAnswer } = useHub()
   const cache = useQueryClient()
   const [input, setInput] = useState('')
   const [selected, setSelected] = useState<string[]>(filter ? [filter] : [])
   const [picker, setPicker] = useState(false)
+  const [filename, setFilename] = useState('')
   const [options, setOptions] = useState(false)
   const [temporary, setTemporary] = useState(localMode && workspace.role === 'viewer' && !id)
   const [local, setLocal] = useState<Message[]>([])
@@ -357,6 +389,11 @@ export function ChatPage({
   const messages = id ? history.data || [] : local
   const empty = !id && !messages.length && !pending
   const ready = docs.filter((d) => d.searchable)
+  const searchTerm = filename.trim().toLowerCase()
+  const matching =
+    picker && searchTerm
+      ? ready.filter((d) => d.filename.toLowerCase().includes(searchTerm))
+      : ready
   const filterMissing = selected.some((id) => !ready.some((d) => d.id === id))
   useEffect(
     () => () => {
@@ -380,7 +417,7 @@ export function ChatPage({
     const abort = new AbortController()
     controller.current = abort
     atEnd.current = true
-    setPending({ question, text: '', phase: 'Ищу фрагменты…' })
+    setPending({ question, text: '', phase: 'Ищу в документах…' })
     setInput('')
     setError(undefined)
     let chat = id
@@ -396,6 +433,7 @@ export function ChatPage({
         (text, phase) => setPending({ question, text, phase }),
         abort.signal,
       )
+      recordAnswer(result)
       if (result.degraded.length) notify('Пропущены этапы: ' + result.degraded.join(', '))
       if (!chat) {
         setLocal([
@@ -463,7 +501,13 @@ export function ChatPage({
               <span className="h-5 border-l border-line" />
             </>
           )}
-          <button className="filter" onClick={() => setPicker(true)}>
+          <button
+            className="filter"
+            onClick={() => {
+              setFilename('')
+              setPicker(true)
+            }}
+          >
             <Files size={17} />
             <span className="truncate">
               {filterMissing
@@ -477,7 +521,11 @@ export function ChatPage({
             <ChevronDown size={14} />
           </button>
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
-            <IconButton label="Параметры чата" onClick={() => setOptions(true)}>
+            <IconButton
+              label="Параметры чата"
+              disabled={!!pending}
+              onClick={() => setOptions(true)}
+            >
               {temporary ? <MessageSquareOff /> : <SlidersHorizontal size={19} />}
             </IconButton>
             {pending ? (
@@ -505,12 +553,31 @@ export function ChatPage({
       </div>
       {picker && (
         <Modal title="Искать в документах" close={() => setPicker(false)}>
-          <button className="row-button mb-2" onClick={() => setSelected([])}>
-            <Files />
-            Все документы{!selected.length && <Check className="ml-auto text-teal" />}
-          </button>
+          <div className="relative mb-3">
+            <Search className="absolute top-3 left-3 text-muted" />
+            <input
+              autoFocus
+              className="pl-10!"
+              aria-label="Поиск по названию"
+              placeholder="Название или код документа"
+              value={filename}
+              onChange={(e) => setFilename(e.target.value)}
+            />
+          </div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="hint">
+              {selected.length
+                ? 'Выбрано ' + selected.length + ' · максимум 100'
+                : 'Все документы · ' + ready.length}
+            </span>
+            {!!selected.length && (
+              <button className="link" onClick={() => setSelected([])}>
+                Сбросить выбор
+              </button>
+            )}
+          </div>
           <div className="mb-4 max-h-[50dvh] overflow-auto">
-            {ready.map((d) => (
+            {matching.map((d) => (
               <label key={d.id} className="check p-2">
                 <input
                   type="checkbox"
@@ -525,7 +592,9 @@ export function ChatPage({
                 <span className="wrap-anywhere">{d.filename}</span>
               </label>
             ))}
-            {!ready.length && <p className="hint">Нет готовых документов.</p>}
+            {!matching.length && (
+              <p className="hint">{ready.length ? 'Нет совпадений' : 'Нет готовых документов.'}</p>
+            )}
           </div>
           <button className="primary w-full" onClick={() => setPicker(false)}>
             Готово
@@ -630,10 +699,17 @@ export function ChatPage({
           {pending && (
             <>
               <p className="question">{pending.question}</p>
-              <div className="flex items-start gap-3 whitespace-pre-wrap wrap-anywhere">
-                <img src="/mark.svg" className="animate-pulse" width={26} alt="" />
-                {pending.text || pending.phase}
-              </div>
+              {pending.text ? (
+                <div className="streaming-answer" aria-busy="true">
+                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                    <img src="/mark.svg" className="animate-pulse" width={25} alt="" />
+                    KnowledgeHub
+                  </div>
+                  <div className="whitespace-pre-wrap wrap-anywhere">{pending.text}</div>
+                </div>
+              ) : (
+                <Waiting phase={pending.phase} />
+              )}
             </>
           )}
         </div>

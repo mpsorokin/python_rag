@@ -10,6 +10,7 @@ import type {
   Diagnostic,
   Doc,
   Job,
+  Member,
   Message,
   Metric,
   Question,
@@ -22,7 +23,6 @@ import type {
   StreamUpdate,
   Summary,
   Usage,
-  User,
   Workspace,
 } from '../types'
 
@@ -101,14 +101,17 @@ export class Live {
       question: 'Сколько ' + metrics[metric] + ' по форматам?',
     })
   }
-  analytics() {
-    return this.client.json<Analytics>(this.root + '/analytics')
+  analytics(period: URLSearchParams) {
+    return this.client.json<Analytics>(this.root + '/analytics?' + period)
   }
-  usage() {
-    return this.client.json<Usage>(this.root + '/usage')
+  usage(period: URLSearchParams) {
+    return this.client.json<Usage>(this.root + '/usage?' + period)
   }
   members() {
-    return this.client.list<User & { user_id: string; role: Role }>(this.root + '/members')
+    return this.client.list<Member>(this.root + '/members')
+  }
+  setRole(id: string, role: Role) {
+    return this.client.json<Member>(this.root + '/members/' + id, 'PATCH', { role })
   }
   audit() {
     return this.client.list<Audit>(this.root + '/audit')

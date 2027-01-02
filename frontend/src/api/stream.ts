@@ -9,7 +9,7 @@ export async function readAnswer(
   const decoder = new TextDecoder()
   let buffer = '',
     text = '',
-    phase = 'Ищу фрагменты…'
+    phase = 'Ищу в документах…'
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -32,7 +32,8 @@ export async function readAnswer(
         )
         if (event === 'error') throw new Error(data.message || 'Ошибка генерации')
         if (event === 'completed') return data
-        if (event === 'sources') phase = 'Найдено фрагментов: ' + data.count
+        // The size of the model context is neither the hit count nor the citation count.
+        if (event === 'sources') phase = data.count ? 'Готовлю ответ…' : 'Нет подходящих фрагментов'
         if (event === 'token') text += data.text
         update(text, phase)
       }

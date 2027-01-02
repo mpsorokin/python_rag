@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { Doc } from '../src/types'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 async function home(page: Page) {
@@ -131,6 +132,127 @@ test('15 разных примеров, новый чат и ручная сме
   await button(page, 'Обновить').click()
   await expect(page.locator('.suggestion').first()).toContainText('ORB-4010')
 })
+test('Поиск файлов для чата и сводка демо на телефоне', async ({ page }, info) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await home(page)
+  await button(page, 'Все документы').click()
+  await page.getByLabel('Поиск по названию').fill('vacation')
+  await page.getByLabel('vacation-policy.md').check()
+  await button(page, 'Готово').click()
+  await page.locator('.suggestion').first().click()
+  await button(page, 'Отправить').click()
+  await expect(page.locator('.answer')).toContainText('3 недели')
+  await button(page, 'Панель навигации').click()
+  await button(page, 'Админка').click()
+  await page.getByLabel('Метрика').selectOption('chunks')
+  await expect(page.locator('dl dd').first()).toHaveText('1')
+  await expect(page.getByText(/^Всего [1-9]/)).toBeVisible()
+  expect(await page.locator('main>div').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  await page.screenshot({ path: info.outputPath('mobile-dashboard.png') })
+})
+
+test('Статистика, выгрузка, доступ и журнал владельца', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1040 })
+  const member = { user_id: 'u2', email: 'member@example.com', role: 'viewer' }
+  const period = { spent_usd: '1.2', limit_usd: '4', status: 'ok' }
+  const list = (items: unknown[]) => ({ items, total: items.length })
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const day = url.searchParams.get('to')
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      day: new Date(Date.now() - i * 86400000).toISOString().slice(0, 10),
+      calls: [8, 5, 11, 3, 7, 10, 6][i],
+      cost_usd: '0.2',
+      input_tokens: 120,
+      output_tokens: 30,
+    }))
+    const payload: Record<string, unknown> = {
+      login: { access_token: 'test', refresh_token: 'test' },
+      me: { id: 'u1', email: 'owner@example.com' },
+      workspaces: list([
+        {
+          id: 'test',
+          name: 'Орбита',
+          role: 'owner',
+          settings: { search_mode: 'hybrid', retrieval_top_k: 20, context_top_k: 5 },
+        },
+      ]),
+      conversations: list([]),
+      documents: list([
+        {
+          id: 'doc',
+          filename: 'отчёт.pdf',
+          status: 'failed',
+          searchable: false,
+          format: 'pdf',
+          size_bytes: 2700,
+          created_at: new Date().toISOString(),
+        } satisfies Doc,
+      ]),
+      status: { version: 1, error: { message: 'Ошибка чтения' } },
+      sql: { total: 0, by_format: {} },
+      usage: {
+        items,
+        total: { calls: 50, input_tokens: 840, output_tokens: 210, cost_usd: '1.4' },
+        budget: { day: period, month: period, reserved_usd: '0' },
+      },
+      analytics: {
+        feedback: { positive: 4, negative: 1 },
+        operations: [],
+        storage: { size_bytes: 2700, max_size_bytes: 10000, documents: 1, max_documents: 1 },
+        chats: [{ day, replies: { answered: 11, insufficient_context: 2 } }],
+      },
+      members: list([{ user_id: 'u1', email: 'owner@example.com', role: 'owner' }, member]),
+      audit: list([
+        { id: 'e', action: 'member.role', result: 'denied', created_at: new Date().toISOString() },
+      ]),
+    }
+    const key = url.pathname.split('/').at(-1)!
+    if (key === 'u2' && route.request().method() === 'PATCH') {
+      member.role = route.request().postDataJSON().role
+      return route.fulfill({ json: member })
+    }
+    return route.fulfill({ json: payload[key] })
+  })
+  await home(page)
+  await button(page, 'Войти').click()
+  await page.getByLabel('Электронная почта').fill('owner@example.com')
+  await page.getByLabel('Пароль').fill('mock')
+  await page.getByRole('dialog').getByRole('button', { name: 'Войти' }).click()
+  await button(page, 'Админка').click()
+  await expect(page.locator('.daily-chart button')).toHaveCount(30)
+  await expect(page.getByText('Лимит документов исчерпан.')).toBeVisible()
+  await button(page, '7 дней').click()
+  await expect(page.locator('.daily-chart button')).toHaveCount(7)
+  await page.locator('.daily-chart button').last().focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.daily-chart button').nth(5)).toBeFocused()
+  await page.getByLabel('График').selectOption('usd')
+  await expect(page.getByRole('group', { name: 'Расходы' })).toBeVisible()
+  await page.getByLabel('График').selectOption('calls')
+  await page.mouse.move(0, 0)
+  await page.locator('.daily-chart button').nth(5).blur()
+  await page.screenshot({ path: info.outputPath('admin.png'), animations: 'disabled' })
+  const file = page.waitForEvent('download')
+  await button(page, 'Скачать CSV').click()
+  expect((await file).suggestedFilename()).toMatch(/knowledgehub-.*\.csv/)
+  await button(page, '90 дней').click()
+  await expect(page.locator('.daily-chart button')).toHaveCount(90)
+  await page.setViewportSize({ width: 320, height: 710 })
+  expect(await page.locator('main>div').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  await button(page, 'База знаний').click()
+  await page.getByText('отчёт.pdf').click()
+  await expect(page.getByRole('dialog')).toContainText('Ошибка чтения')
+  await page.keyboard.press('Escape')
+  await button(page, 'Участники').click()
+  await button(page, 'Изменить роль').click()
+  await page.getByLabel('Новая роль').selectOption('member')
+  await button(page, 'Подтвердить изменение').click()
+  await expect(page.getByText('Участник', { exact: true })).toBeVisible()
+  await button(page, 'Журнал').click()
+  await page.getByLabel('Только отказы').check()
+  await expect(page.getByText('Отказ', { exact: true })).toBeVisible()
+})
 test('Интеграция с изолированным FastAPI на порту 18082', async ({ page }, info) => {
   test.skip(process.env.KH_E2E_DEMO !== '1', 'Нужен Docker-стенд с тестовыми провайдерами')
   const failures: string[] = []
@@ -174,13 +296,15 @@ test('Интеграция с изолированным FastAPI на порту
   await button(page, 'Запустить keyword').click()
   await expect(page.getByLabel('ID эксперимента')).toHaveValue(/[a-f0-9-]{36}/)
   await expect(page.locator('.page h3').last()).toContainText(/queued|running|completed/)
-  await button(page, 'Аналитика').click()
+  await button(page, 'Админка').click()
   await expect(page.getByText('Бюджет', { exact: true })).toBeVisible()
+  await button(page, 'База знаний').click()
   await expect(page.getByText('Всего 1', { exact: true })).toBeVisible()
   await button(page, 'Настройки').click()
   await page.getByLabel('Размер выдачи').fill('15')
   await button(page, 'Сохранить').click()
   await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  await button(page, 'Админка').click()
   await button(page, 'Участники').click()
   await expect(page.locator('.page')).toContainText('@example.com')
   await button(page, 'Журнал').click()

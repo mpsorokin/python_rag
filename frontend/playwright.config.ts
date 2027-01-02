@@ -17,7 +17,7 @@ export default defineConfig({
       ? {
           command: orbita ? 'npm run orbita:local' : 'npm run orbita',
           url: baseURL,
-          reuseExistingServer: true,
+          reuseExistingServer: !(orbita && process.env.KH_ORBITA_OWNER === '1'),
         }
       : {
           command: 'npm run dev -- --host 127.0.0.1 --port 5187 --strictPort --bypass-lock',

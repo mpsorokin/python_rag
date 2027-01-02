@@ -1,4 +1,40 @@
 import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+test('Админка Орбиты без изменения данных', async ({ page }, info) => {
+  test.skip(
+    process.env.KH_ORBITA_OWNER !== '1',
+    'Только для локального стенда с учётной записью владельца',
+  )
+  const owner = JSON.parse(await readFile('../orbita/.local/owner.json', 'utf8'))
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const failures: string[] = []
+  page.on('pageerror', (e) => failures.push(e.message))
+  page.on('response', (r) => {
+    if (r.status() >= 400) failures.push(r.url())
+  })
+  await page.setViewportSize({ width: 1440, height: 1040 })
+  await page.goto('/')
+  await page.locator('.profile').click()
+  await button('Выйти').click()
+  await button('Войти').click()
+  await page.getByLabel('Электронная почта').fill(owner.email)
+  await page.getByLabel('Пароль').fill(owner.password)
+  await page.getByRole('dialog').getByRole('button', { name: 'Войти' }).click()
+  await button('Админка').click()
+  await expect(page.getByText('Бюджет', { exact: true })).toBeVisible()
+  await button('7 дней').click()
+  await expect(page.getByText('Хранилище сейчас')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('admin-local.png'), animations: 'disabled' })
+  await button('Участники').click()
+  await expect(button('Изменить роль').first()).toBeVisible()
+  await button('Журнал').click()
+  await expect(page.locator('.page summary').first()).toBeVisible()
+  await page.locator('.profile').click()
+  await button('Выйти').click()
+  await expect(button('Войти')).toBeVisible()
+  expect(failures).toEqual([])
+})
 
 test('Локальные ответы, источники, сравнение до и после индексации', async ({
   page,
@@ -45,6 +81,11 @@ test('Локальные ответы, источники, сравнение д
   for (const file of ['HR-011', 'FIN-006']) {
     await expect(page.locator('.source-button').filter({ hasText: file }).first()).toBeVisible()
   }
+  await expect(button('Админка')).toHaveCount(0)
+  await button('Аналитика').click()
+  await expect(page.getByText('Всего ' + (advanced ? '988' : '188'), { exact: true })).toBeVisible()
+  await expect(page.locator('dl dd').first()).toHaveText('2')
+  await page.screenshot({ path: info.outputPath('analytics.png') })
   await docs.click()
   await expect(page.locator('.doc-row')).toHaveCount(advanced ? 988 : 188)
   if (advanced) {

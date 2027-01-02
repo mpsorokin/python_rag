@@ -123,11 +123,13 @@ export function Tabs<T extends string>({
   )
 }
 export function formatSize(bytes: number) {
-  return bytes < 1024
-    ? bytes + ' Б'
-    : bytes < 1048576
-      ? (bytes / 1024).toFixed(1) + ' КБ'
-      : (bytes / 1048576).toFixed(1) + ' МБ'
+  const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']
+  let index = 0
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024
+    index++
+  }
+  return bytes.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' ' + units[index]
 }
 export function date(text: string) {
   return new Date(text).toLocaleDateString('ru', {
@@ -142,4 +144,19 @@ export function number(n: number) {
 export function countFiles(n: number) {
   const form = new Intl.PluralRules('ru').select(n)
   return n + ' ' + (form === 'one' ? 'документ' : form === 'few' ? 'документа' : 'документов')
+}
+
+export function Cards({ entries }: { entries: Record<string, string | number> }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {Object.entries(entries).map(([label, value]) => (
+        <div className="panel flex flex-col justify-between gap-2 p-4!" key={label}>
+          <div className="hint">{label}</div>
+          <strong className="text-xl tracking-tight tabular-nums sm:text-2xl">
+            {typeof value === 'number' ? number(value) : value}
+          </strong>
+        </div>
+      ))}
+    </div>
+  )
 }

@@ -22,7 +22,12 @@ test('Поток переживает разбиение UTF-8 по байтам
     'event: completed\ndata: {"answer":"Привет! [1]","status":"answered","sources":[{"source_id":1}]}',
   ]
   const chunks: string[] = []
-  const result = await readAnswer(stream(events.join('\n\n') + '\n\n'), (text) => chunks.push(text))
+  const phases: string[] = []
+  const result = await readAnswer(stream(events.join('\n\n') + '\n\n'), (text, phase) => {
+    chunks.push(text)
+    if (!text) phases.push(phase)
+  })
+  assert.deepEqual(phases, ['Ищу в документах…', 'Готовлю ответ…'])
   assert.equal(chunks.at(-1), 'Привет!')
   assert.equal(result.answer, 'Привет! [1]')
   assert.equal(result.sources.length, 1)

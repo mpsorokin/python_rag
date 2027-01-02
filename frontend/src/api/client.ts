@@ -4,6 +4,9 @@ const errors: Record<string, string> = {
   email_in_use: 'Эта почта уже зарегистрирована.',
   duplicate_document: 'Такой документ уже есть в пространстве.',
   forbidden: 'Для этого действия недостаточно прав.',
+  insufficient_role: 'Для этого действия недостаточно прав.',
+  last_owner: 'В пространстве должен остаться хотя бы один владелец.',
+  member_not_found: 'Участник не найден. Обновите список.',
   insufficient_budget: 'Лимит расходов исчерпан.',
   invitation_required: 'Для регистрации нужно приглашение.',
 }
