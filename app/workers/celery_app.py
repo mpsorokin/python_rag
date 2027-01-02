@@ -6,10 +6,12 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 import httpx
+from celery.signals import setup_logging
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.db.session import create_session_factory
 from app.modules.evaluations.runner import execute, recover_runs
 from app.providers.cache.redis import RedisCache, create_redis
@@ -21,6 +23,14 @@ from app.workers.broker import CLEANUP, EVALUATE, INGEST, RECOVER, create_celery
 from app.workers.cleanup import cleanup
 
 app = create_celery(get_settings())
+
+
+def _configure_logging(**_: object) -> None:
+    """Use the JSON format of the API. Its tracebacks leave out messages with document text."""
+    configure_logging(get_settings().log_level)
+
+
+setup_logging.connect(_configure_logging)
 
 
 @asynccontextmanager

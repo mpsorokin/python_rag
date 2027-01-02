@@ -9,6 +9,7 @@ from app.core.security import decode_access_token
 from app.db.session import Session
 from app.modules.auth.models import User
 from app.modules.auth.repository import user_for_session
+from app.providers.limits import Rule
 
 
 async def get_jwt_secret(request: Request) -> SecretStr:
@@ -21,6 +22,7 @@ _bearer = HTTPBearer(auto_error=False, bearerFormat="JWT")
 
 
 async def current_user(
+    request: Request,
     session: Session,
     secret: JwtSecret,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -30,6 +32,8 @@ async def current_user(
         if claims is not None:
             user = await user_for_session(session, claims)
             if user is not None:
+                state = request.app.state
+                await state.limiter.check(Rule("user", user.id, state.settings.rate_limit.user))
                 return user
     raise HTTPException(
         HTTPStatus.UNAUTHORIZED,

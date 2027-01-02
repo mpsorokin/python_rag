@@ -1,0 +1,16 @@
+# Overrides for the load test. benchmarks/load/run.py adds its own project name and ports.
+x-load: &load
+  image: knowledgehub-ai:load
+
+services:
+  init: *load
+  worker: *load
+  beat: *load
+  api: *load
+  stub:
+    image: knowledgehub-ai:load
+    command: ["uvicorn", "benchmarks.load.stub:app", "--host", "0.0.0.0", "--port", "9000", "--log-level", "warning"]
+    ports:
+      - "127.0.0.1:${STUB_PORT:?}:9000"
+    volumes:
+      - ./benchmarks:/srv/benchmarks:ro

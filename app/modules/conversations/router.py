@@ -1,9 +1,11 @@
+from collections.abc import AsyncIterator
 from http import HTTPStatus
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.api.limits import ask_slot
 from app.api.pagination import Page, PageParams, paginate
 from app.api.streaming import EventStream
 from app.db.session import Session
@@ -23,6 +25,18 @@ from app.modules.search.schemas import AskRequest
 from app.modules.workspaces.dependencies import ViewerContext
 
 router = APIRouter(tags=["Conversations"])
+
+
+async def _limit_chat(request: Request, chat: OwnedChat, user: CurrentUser) -> AsyncIterator[None]:
+    async for _ in ask_slot(request, user.id, chat.ctx.workspace_id):
+        yield
+
+
+async def _limit_regeneration(
+    request: Request, answer: OwnedAnswer, user: CurrentUser
+) -> AsyncIterator[None]:
+    async for _ in ask_slot(request, user.id, answer[0].ctx.workspace_id):
+        yield
 
 
 @router.post("/workspaces/{workspace_id}/conversations", status_code=HTTPStatus.CREATED)
@@ -75,21 +89,24 @@ async def messages(chat: OwnedChat, session: Session, params: PageParams) -> Pag
     return await list_messages(session, chat, params)
 
 
-@router.post("/conversations/{conversation_id}/messages")
+@router.post("/conversations/{conversation_id}/messages", dependencies=[Depends(_limit_chat)])
 async def send_message(chat: OwnedChat, body: AskRequest, service: Service) -> ChatAnswer:
     turn = await service.start(chat, body)
     return await turn.run()
 
 
 @router.post(
-    "/conversations/{conversation_id}/messages/stream", status_code=200, response_class=EventStream
+    "/conversations/{conversation_id}/messages/stream",
+    status_code=200,
+    response_class=EventStream,
+    dependencies=[Depends(_limit_chat)],
 )
 async def stream_message(chat: OwnedChat, body: AskRequest, service: Service) -> EventStream:
     turn = await service.start(chat, body)
     return EventStream(turn.run, turn.message_id, turn.cancel)
 
 
-@router.post("/messages/{message_id}/regenerate")
+@router.post("/messages/{message_id}/regenerate", dependencies=[Depends(_limit_regeneration)])
 async def regenerate(answer: OwnedAnswer, service: Service) -> ChatAnswer:
     turn = await service.start(*answer)
     return await turn.run()

@@ -1,5 +1,6 @@
 """Answer a question: retrieve, build the context, generate, verify."""
 
+import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Iterator, Sequence
@@ -13,6 +14,8 @@ from fastapi import Depends, Request
 from pydantic import TypeAdapter
 
 from app.core.config import Settings
+from app.core.exceptions import AppError
+from app.core.metrics import RAG_REQUESTS, RAG_STAGE_SECONDS, RAG_TTFT_SECONDS
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.search.schemas import (
     AnswerSource,
@@ -60,6 +63,8 @@ class RagPipeline:
         self._budget = settings.token_budget
         self._effort = settings.llm_answer_effort
         self._timings: dict[str, float] = {}
+        # Fields of the final log record. Never add text of questions, passages or answers.
+        self._event: dict[str, object] = {}
 
     def check_question(self, body: AskRequest) -> None:
         self._builder.check_question(body.question)
@@ -74,7 +79,49 @@ class RagPipeline:
         regenerate: bool = False,
         trace: Callable[[Retrieved, Context, LLMResult | None], None] | None = None,
     ) -> AskResponse:
+        self._timings, self._event = {}, {}
         start = perf_counter()
+        status, code = "success", None
+        try:
+            return await self._ask(ctx, body, start, history, emit, regenerate, trace)
+        except (asyncio.CancelledError, ConnectionAbortedError):
+            status = "cancelled"
+            raise
+        except Exception as exc:
+            status = "error"
+            code = exc.code if isinstance(exc, AppError) else "internal_error"
+            raise
+        finally:
+            self._finish(ctx, status, code, perf_counter() - start)
+
+    def _finish(self, ctx: WorkspaceContext, status: str, code: str | None, seconds: float) -> None:
+        RAG_REQUESTS.labels(status).inc()
+        for stage, duration in self._timings.items():
+            # Zero marks a stage that did not run, for example after a cache hit.
+            if duration:
+                RAG_STAGE_SECONDS.labels(stage).observe(duration)
+        logger.info(
+            "rag_pipeline_completed",
+            extra={
+                "workspace_id": ctx.workspace_id,
+                "status": status,
+                "error_code": code,
+                **{f"{stage}_ms": _ms(duration) for stage, duration in self._timings.items()},
+                "total_ms": _ms(seconds),
+                **self._event,
+            },
+        )
+
+    async def _ask(
+        self,
+        ctx: WorkspaceContext,
+        body: AskRequest,
+        start: float,
+        history: Sequence[str],
+        emit: Emit | None,
+        regenerate: bool,
+        trace: Callable[[Retrieved, Context, LLMResult | None], None] | None,
+    ) -> AskResponse:
         self.check_question(body)
         memory = fit_history(history, self._budget.history)
         prompt, builder = self._prompt, self._builder
@@ -85,28 +132,46 @@ class RagPipeline:
                 self._prompt.text + "\n" + instructions.text,
             )
             builder = ContextBuilder(self._budget, prompt)
+        self._event["prompt_version"] = prompt.version
         if emit:
             await emit("retrieval_started", {})
-        with self._stage("retrieval"):
-            search = SearchRequest(query=body.question, filters=body.filters)
-            retrieved = await self._retrieval.retrieve_with_settings(ctx, search, memory)
-            found, settings = retrieved.response, retrieved.settings
+        search = SearchRequest(query=body.question, filters=body.filters)
+        retrieved = await self._retrieval.retrieve_with_settings(ctx, search, memory)
+        found, settings = retrieved.response, retrieved.settings
+        # Here "retrieval" is the database search alone, without the calls to providers.
+        stages = found.timings_ms.model_dump(exclude={"total"})
+        self._timings |= {stage: duration / 1000 for stage, duration in stages.items()}
         with self._stage("context"):
             context = builder.build(found.items, settings.context_top_k, history)
+        self._event |= {
+            "search_mode": found.search_mode,
+            "degraded": found.degraded,
+            "retrieved_chunks": len(found.items),
+            "selected_chunks": len(context.sources),
+            "context_tokens": context.tokens,
+            "input_tokens": 0,
+            "output_tokens": 0,
+        }
 
         if emit:
             await emit("sources", {"count": len(context.sources)})
         buffer = TokenBuffer({s.source_id for s in context.sources})
         sent: list[str] = []
 
+        async def send(emit: Emit, text: str) -> None:
+            if not sent:
+                ttft = perf_counter() - start
+                RAG_TTFT_SECONDS.observe(ttft)
+                self._event["ttft_ms"] = _ms(ttft)
+            sent.append(text)
+            await emit("token", {"text": text})
+
         async def token(delta: str) -> None:
             if emit and (text := buffer.feed(delta)):
-                sent.append(text)
-                await emit("token", {"text": text})
+                await send(emit, text)
 
         result: LLMResult | None = None
         answer, status, cited = "", AnswerStatus.INSUFFICIENT_CONTEXT, []
-        details: dict[str, object] = {}
         if context.sources:
             with self._stage("generation"):
                 result = await self._generate(
@@ -122,8 +187,10 @@ class RagPipeline:
             with self._stage("verification"):
                 refused, text = split_refusal(result.text)
                 checked = check_citations(text, {item.source_id for item in context.sources})
-                details = {
+                self._event |= {
                     "model": result.model,
+                    "input_tokens": result.usage.input_tokens,
+                    "output_tokens": result.usage.output_tokens,
                     "citations": checked.total,
                     "invalid_citations": checked.invalid,
                     "invalid_citation_ratio": round(checked.invalid_ratio, 3),
@@ -137,34 +204,16 @@ class RagPipeline:
                     answer = checked.text
                     cited = [item for item in context.sources if item.source_id in checked.cited]
                 else:
-                    details["unverified_answer"] = True
+                    self._event["unverified_answer"] = True
 
         answer = answer or _refusal(body.question)
         # Cache hits and local refusals have no provider deltas. Flush any held suffix too.
         if emit and answer.startswith(prefix := "".join(sent)) and len(answer) > len(prefix):
-            await emit("token", {"text": answer[len(prefix) :]})
+            await send(emit, answer[len(prefix) :])
         latency_ms = round((perf_counter() - start) * 1000)
         if trace:
             trace(retrieved, context, result)
-        logger.info(
-            "rag_completed",
-            extra={
-                "workspace_id": ctx.workspace_id,
-                "status": status,
-                "prompt_version": prompt.version,
-                "search_mode": found.search_mode,
-                "degraded": found.degraded,
-                "retrieved": len(found.items),
-                "context_sources": len(context.sources),
-                "context_tokens": context.tokens,
-                "timings_ms": self._timings,
-                "retrieval_timings_ms": {
-                    name: round(value, 1) for name, value in found.timings_ms.model_dump().items()
-                },
-                "latency_ms": latency_ms,
-                **details,
-            },
-        )
+        self._event["answer_status"] = status
         return AskResponse(
             answer=answer,
             status=status,
@@ -234,6 +283,7 @@ class RagPipeline:
             return keys.ANSWER_TTL
 
         result = await read_through(self._cache, key, ttl, _RESULT, generate)
+        self._event["answer_cached"] = not generated
         return result if generated else replace(result, usage=TokenUsage())
 
     @contextmanager
@@ -242,7 +292,11 @@ class RagPipeline:
         try:
             yield
         finally:
-            self._timings[name] = round((perf_counter() - start) * 1000, 1)
+            self._timings[name] = perf_counter() - start
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
 
 
 def _refusal(question: str) -> str:

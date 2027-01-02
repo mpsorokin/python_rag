@@ -15,10 +15,8 @@ from app.providers.llm.base import GenerationOptions, LLMProvider, Message, Stre
 from app.rag.tokens import estimate_tokens
 from tests.integration.helpers import create_workspace, invite, sign_up, upload
 from tests.integration.test_ask import StubLLM, install
-from tests.integration.test_concurrency import concurrent_app, concurrent_client, isolated_db
 
 pytestmark = pytest.mark.integration
-__all__ = ["concurrent_app", "concurrent_client", "isolated_db"]
 
 
 async def test_chat_and_answers_are_private_even_from_workspace_owner(client: AsyncClient) -> None:

@@ -1,5 +1,6 @@
 """Application settings from the environment and .env."""
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, Self
 
@@ -27,6 +28,22 @@ class TokenBudget(BaseModel):
     @property
     def total(self) -> int:
         return self.system + self.history + self.documents + self.question + self.answer
+
+
+class RateLimits(BaseModel):
+    """Incoming requests per minute. A short burst may use a whole minute's allowance at once."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ip: int = Field(default=600, ge=1)
+    # Login, registration and token refresh from one address.
+    auth_ip: int = Field(default=20, ge=1)
+    # Login attempts for one email from any address.
+    login_email: int = Field(default=20, ge=1)
+    user: int = Field(default=300, ge=1)
+    search_user: int = Field(default=60, ge=1)
+    ask_user: int = Field(default=20, ge=1)
+    ask_workspace: int = Field(default=60, ge=1)
 
 
 class Settings(BaseSettings):
@@ -85,6 +102,20 @@ class Settings(BaseSettings):
     llm_utility_effort: Effort = "medium"
     rewrite_timeout_seconds: float = Field(default=4, gt=0)
     rerank_timeout_seconds: float = Field(default=6, gt=0)
+
+    # The limit of one MiniMax account, shared by the API and the workers.
+    minimax_rpm: int = Field(default=200, ge=10)
+    rate_limit: RateLimits = RateLimits()
+    max_concurrent_asks: int = Field(default=20, ge=1, description="Per workspace")
+    max_documents: int = Field(default=1_000, ge=1, description="Per workspace")
+    max_storage_mb: int = Field(default=2_048, ge=1, description="Per workspace")
+    # Ceilings for every workspace in UTC days and months. Owners can only set lower limits.
+    daily_budget_usd: Decimal = Field(default=Decimal(5), ge=0)
+    monthly_budget_usd: Decimal = Field(default=Decimal(50), ge=0)
+    # Answers after the owner's limit if the workspace allows it. Empty means refusal.
+    llm_budget_model: str = ""
+    # Without a token /metrics does not exist.
+    metrics_token: SecretStr = SecretStr("")
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
 

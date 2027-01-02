@@ -25,13 +25,15 @@ from app.modules.evaluations.meter import (
 from app.modules.evaluations.models import EvaluationResult, EvaluationRun
 from app.modules.evaluations.scoring import Trace, grade, retrieval_metrics
 from app.modules.search.schemas import AskRequest, SearchRequest
+from app.modules.usage.budget import check_evaluation_budget
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.models import Role
 from app.providers.cache.redis import create_redis
 from app.providers.embeddings.cache import MemoryEmbeddingCache
 from app.providers.embeddings.providers import FakeEmbeddingProvider
 from app.providers.embeddings.providers import create_provider as embedding_provider
-from app.providers.llm.factory import create_provider, load_models
+from app.providers.limits import Throttle
+from app.providers.llm.factory import create_provider, load_models, throttled
 from app.providers.llm.fallback import FallbackLLMProvider
 from app.rag.embeddings import EmbeddingService
 from app.rag.generation import LLMService
@@ -68,6 +70,7 @@ async def enqueue(
     session: AsyncSession, workspace_id: UUID, exp: Experiment, settings: Settings
 ) -> EvaluationRun:
     validate_providers(exp, settings)
+    await check_evaluation_budget(session, workspace_id, exp.budget_usd, settings)
     run = EvaluationRun(
         workspace_id=workspace_id,
         configuration=snapshot(exp, settings),
@@ -249,7 +252,8 @@ async def execute(
         validate_providers(exp, settings)
         async with AsyncExitStack() as stack:
             redis = await stack.enter_async_context(create_redis(settings))
-            meter = Meter(sessions, run, redis, exp.budget_usd)
+            meter = Meter(sessions, run, exp.budget_usd)
+            throttle = Throttle(redis, "minimax", settings.minimax_rpm)
             http = await stack.enter_async_context(
                 httpx.AsyncClient(
                     timeout=settings.embedding_timeout_seconds,
@@ -260,10 +264,13 @@ async def execute(
 
             async def service(name: str) -> LLMService:
                 provider = create_provider(settings, name) if not offline else None
-                llm = FallbackLLMProvider(
-                    [LimitedProvider(provider, meter)] if provider else [],
-                    timeout=settings.llm_timeout_seconds,
-                )
+                timeout = settings.llm_timeout_seconds
+                candidates = []
+                if provider:
+                    # Wait for the shared rate limit before reserving money.
+                    limited = LimitedProvider(provider, meter)
+                    candidates = [throttled(limited, throttle, timeout, background=True)]
+                llm = FallbackLLMProvider(candidates, timeout=timeout)
                 await stack.enter_async_context(aclosing(llm))
                 return LLMService(llm, meter.record)
 

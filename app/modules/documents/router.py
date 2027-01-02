@@ -14,7 +14,7 @@ from app.modules.documents.dependencies import (
     JobDispatcher,
 )
 from app.modules.documents.schemas import ChunkResponse, DocumentResponse, DocumentStatusResponse
-from app.modules.documents.uploads import receive_file
+from app.modules.documents.uploads import MAX_FILE_BYTES, MULTIPART_OVERHEAD, receive_file
 from app.modules.workspaces.dependencies import MemberContext, ViewerContext
 from app.providers.cache.base import RequestCache
 from app.providers.storage.base import discard_files
@@ -45,6 +45,8 @@ _UPLOAD_BODY: dict[str, Any] = {
     summary="Загрузить документ",
     description="TXT, Markdown, PDF, DOCX или HTML до 25 МБ. Обработка идёт в фоне.",
     openapi_extra=_UPLOAD_BODY,
+    # The parser stops a little earlier with a more helpful error.
+    max_body_size=MAX_FILE_BYTES + 2 * MULTIPART_OVERHEAD,
 )
 async def upload_document(
     request: Request,
@@ -58,7 +60,9 @@ async def upload_document(
     # Do not hold a database connection while a slow client sends the file.
     await session.commit()
     async with receive_file(request) as upload:
-        document, job_id = await service.create_document(session, storage, ctx, user.id, upload)
+        document, job_id = await service.create_document(
+            session, storage, ctx, user.id, upload, request.app.state.settings
+        )
     background.add_task(dispatch, job_id)
     return document
 

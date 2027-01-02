@@ -11,6 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.exceptions import error_response
 from app.core.logging import correlation_id_var, request_id_var
+from app.core.metrics import HTTP_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,9 @@ REQUEST_ID_HEADER = "X-Request-ID"
 CORRELATION_ID_HEADER = "X-Correlation-ID"
 # Restrict client-supplied values before including them in logs and headers.
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+_METHODS = frozenset({"GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"})
 
 
 def _accept_id(value: str | None) -> str | None:
@@ -50,13 +54,18 @@ class RequestContextMiddleware:
             if logged:
                 return
             logged = True
+            seconds = time.perf_counter() - started_at
+            # The template without the API prefix. Every ID would create a new time series.
+            route = getattr(scope.get("route"), "path", "unmatched")
+            method = scope["method"] if scope["method"] in _METHODS else "other"
+            HTTP_SECONDS.labels(method, route, str(status_code)).observe(seconds)
             logger.info(
                 "http_request",
                 extra={
                     "method": scope["method"],
                     "path": scope["path"],
                     "status_code": status_code,
-                    "duration_ms": round((time.perf_counter() - started_at) * 1000, 1),
+                    "duration_ms": round(seconds * 1000, 1),
                 },
             )
 

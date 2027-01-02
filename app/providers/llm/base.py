@@ -111,6 +111,19 @@ class ModelCapabilities(BaseModel):
 class LLMProvider(Protocol):
     name: str
 
+    def cost(self, usage: TokenUsage) -> Decimal:
+        """List price of a call. With several candidate models, the highest one."""
+        return Decimal(0)
+
+    def max_output_tokens(self, options: GenerationOptions) -> int:
+        return options.answer_tokens + options.reasoning_tokens
+
+    def max_cost(self, messages: Sequence[Message], options: GenerationOptions) -> Decimal:
+        """Upper bound for a reservation. A token is never shorter than one UTF-8 byte."""
+        framing = 256 + 32 * len(messages)
+        size = framing + sum(len(item.content.encode()) for item in messages)
+        return self.cost(TokenUsage(size, self.max_output_tokens(options)))
+
     def stream(
         self, messages: Sequence[Message], options: GenerationOptions
     ) -> AsyncGenerator[StreamEvent, None]:

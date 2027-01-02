@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.modules.usage.budget import Budget
 from app.modules.usage.models import LLMUsage
 from app.modules.usage.service import UsageRecorder, usage_recorder
 from app.providers.cache import keys
@@ -65,8 +66,10 @@ class EmbeddingService:
         batch_tokens: int = 32_000,
         timeout: float = 20,
         query_cache: Cache | None = None,
+        budget: Budget | None = None,
     ) -> None:
         self.provider = provider
+        self._budget = budget
         self._cache = cache
         self._query_cache = query_cache
         self._record = record
@@ -157,6 +160,17 @@ class EmbeddingService:
     async def _fetch(
         self, workspace_id: UUID, batch: dict[str, str], kind: InputType
     ) -> dict[str, list[float]]:
+        if self._budget is None:
+            return await self._metered(workspace_id, batch, kind)
+        # A token is never shorter than one UTF-8 byte.
+        size = sum(len(text.encode()) for text in batch.values())
+        amount = self.provider.usd_per_million * size / 1_000_000
+        async with self._budget.hold(workspace_id, amount):
+            return await self._metered(workspace_id, batch, kind)
+
+    async def _metered(
+        self, workspace_id: UUID, batch: dict[str, str], kind: InputType
+    ) -> dict[str, list[float]]:
         start = perf_counter()
         result = await self._request(list(batch.values()), kind)
         if result.input_tokens is not None:
@@ -215,11 +229,12 @@ def create_embeddings(
     return EmbeddingService(
         create_provider(settings, client),
         MemoryEmbeddingCache(),
-        usage_recorder(sessions),
+        usage_recorder(sessions, settings),
         concurrency=settings.embedding_concurrency,
         batch_tokens=settings.embedding_batch_tokens,
         timeout=settings.embedding_timeout_seconds,
         query_cache=query_cache,
+        budget=Budget(sessions, settings),
     )
 
 

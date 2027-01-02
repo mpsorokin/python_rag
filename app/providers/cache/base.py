@@ -5,6 +5,10 @@ from typing import Annotated, Protocol
 from fastapi import Depends, Request
 from pydantic import TypeAdapter, ValidationError
 
+from app.core.metrics import CACHE_REQUESTS
+
+_NAMES = {"emb": "embedding", "ret": "retrieval", "llm": "answer", "ws": "settings"}
+
 
 class Cache(Protocol):
     async def get(self, key: str) -> bytes | None: ...
@@ -33,14 +37,18 @@ async def read_through[T](
                 return None
         return None
 
+    name = _NAMES.get(key.split(":", 1)[0], "other")
     value = await read()
     if value is not None:
+        CACHE_REQUESTS.labels(name, "hit").inc()
         return value
     async with cache.lock(key) as acquired:
         if not acquired:
+            CACHE_REQUESTS.labels(name, "miss").inc()
             return await load()
         # A concurrent request may have populated the cache while we waited.
         value = await read()
+        CACHE_REQUESTS.labels(name, "miss" if value is None else "hit").inc()
         if value is None:
             value = await load()
             seconds = ttl(value) if callable(ttl) else ttl

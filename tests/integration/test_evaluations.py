@@ -95,7 +95,7 @@ async def test_lease_and_prepaid_limit(client: AsyncClient, app: FastAPI) -> Non
         assert await recover_runs(session) == []
         run = await session.get_one(EvaluationRun, run_id)
         run.status = "running"
-    meter = Meter(sessions, run, AsyncMock(), Decimal("0.01"))
+    meter = Meter(sessions, run, Decimal("0.01"))
     await meter.reserve(Decimal("0.008"))
     await meter.record(
         LLMUsage(

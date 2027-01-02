@@ -1,8 +1,62 @@
-# Document and query handling
+# Security
+
+## Threats and controls
+
+Checked on 2027-01-02 for stage 10. The tests run on every push.
+
+| Threat | Control | Evidence |
+|---|---|---|
+| SQL injection | SQLAlchemy binds every value. Full-text queries pass through `websearch_to_tsquery`, never through string formatting | No raw SQL with user input in `app`. Ruff rule S608 rejects new cases |
+| Broken access control | Every route resolves the resource together with the caller's membership. Outsiders get 404 and insufficient roles 403 | `test_workspaces.py`, `test_chat.py`, `test_usage_and_analytics` |
+| Prompt injection | Passages are escaped and separated from instructions. The model has no tools and only sees one workspace | `test_isolation.py` checks the exact text sent to the model |
+| Leaks between workspaces | Vector and keyword queries filter by workspace in SQL. Cache keys contain the workspace, and answers also the user | `test_isolation.py`, for each search mode and for the cache |
+| Token theft | Access tokens live for 15 minutes. Refresh tokens are stored as digests, rotate on use, and reuse of an old one ends the session | `test_auth.py`, `test_concurrency.py` |
+| Malicious uploads | The type is taken from the content, not the name or header. 25 MB per file, 100 MiB for an unpacked DOCX and 50,000 chunks per document | `test_uploads.py`, `test_loaders.py`, `test_isolation.py` |
+| Resource exhaustion | Limits for requests, parallel answers, storage, spending and body size. Every external call has a timeout | `test_limits.py`, `test_budget.py` |
+| SSRF | Not applicable. The API does not import pages by URL and never fetches links found in documents | Adding an import by URL needs a check of its own |
+| Exposed secrets | Keys come from the environment and are `SecretStr`. Production refuses the example JWT key. CI scans dependencies and the whole Git history | `uv audit` and gitleaks found nothing on 2027-01-02 |
+| Private data in logs | Logs hold IDs, counts and durations. Tracebacks keep the exception type and frames but not the message, which can quote a document | `test_logs_hold_no_private_text` |
+
+## Limits
+
+| Limit | Default | Counted by | Response |
+|---|---|---|---|
+| All API requests | 600 per minute | IP | 429 |
+| Registration, login and refresh | 20 per minute | IP | 429 |
+| Login | 20 per minute | Email, as a digest | 429 |
+| Requests with a token | 300 per minute | User | 429 |
+| `/search`, `/retrieve` | 60 per minute | User | 429 |
+| Questions, chat replies, evaluation runs | 20 and 60 per minute | User and workspace | 429 |
+| Parallel answers | 20 | Workspace | 429 |
+| Documents, stored volume | 1,000 and 2 GiB | Workspace | 409 `quota_exceeded` |
+| Spending | $5 a day and $50 a month, UTC | Workspace | 402 `budget_exceeded` |
+| JSON body | 1 MiB | Request | 413 |
+
+Every 429 carries `Retry-After`. Limits are kept in Redis and shared by all API processes. The workspace is only charged after the membership check, so an outsider cannot use up its allowance. **If Redis is unavailable, requests are admitted without limits**, because an outage of the cache should not stop the service. Spending limits do not depend on Redis and still hold. An attacker who knows an email can block its login for a few seconds at a time. This is the price of slowing down password guessing from many addresses.
+
+**Client address.** Uvicorn reads `X-Forwarded-For` only from peers in `FORWARDED_ALLOW_IPS`, which is the local host by default. Behind a reverse proxy, set it to the proxy's address. Otherwise all clients share the limit of one IP. Never use `*` on a port that clients can reach directly, since anyone could then choose their own address. IPv6 clients are counted per /64 network.
+
+**Outgoing calls.** All processes share `MINIMAX_RPM`. Background work, which means chat summaries and evaluation, may use half of the burst allowance, so it yields as soon as users ask questions. A question waits at most five seconds for a slot and then fails with `llm_busy`. Without Redis, questions go on and background calls stop.
+
+## Spending
+
+Before every paid call the backend reserves its highest possible cost: one token per byte of input and the full output allowance. The reservation and the check run under a lock for the workspace, so parallel requests cannot pass the limit together. The real cost replaces the reservation afterwards. If a client disconnects or a call times out, the cost is estimated from the received text and marked with `estimated`, because the provider bills the call anyway. Attempts that failed and were retried within one call are not recorded.
+
+The limits from the environment are absolute. The owner can set lower ones with `daily_budget_usd` and `monthly_budget_usd` and choose what follows with `budget_action`: `reject` or `cheaper_model`, which needs `LLM_BUDGET_MODEL`. Query rewriting, reranking and summaries are skipped when the budget is exhausted. A warning `budget_warning` is logged once at 80%, and `GET /usage` shows it as well. Amounts use list prices and can differ from the invoice.
+
+## Metrics
+
+`GET /metrics` answers 404 until `METRICS_TOKEN` is set and then requires it as a bearer token. Do not route the path through a public proxy. Labels never contain workspace or user IDs. The counters belong to the API process. Indexing and evaluation run in workers, and their spending is visible in `GET /usage`.
+
+## Rendering answers
+
+Answers are Markdown written by a model that has read untrusted documents. An injected instruction can make it produce an image or link whose address contains text from the context. **A client must not load images from answers automatically, and it must show the target of a link before opening it.** Raw HTML in answers must be escaped. The API returns answers unchanged.
+
+## Document and query handling
 
 A workspace member can search published documents, including with a viewer role. The API checks membership before querying the embedding cache or sending a query to a provider. Searches require matching workspace and embedding model and only return chunks of the current document version.
 
-## External processing
+### External processing
 
 With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk text during indexing and the API sends query text during search to the selected provider over HTTPS. A workspace rebuild sends the published documents through the same pipeline. Only use data approved for the selected service. Use public or fictional material for demos.
 
@@ -16,13 +70,13 @@ Two search steps use the utility model, which is also MiniMax by default. Rerank
 
 For follow-ups the utility model receives recent messages and the earlier summary to resolve references, including when standalone rewriting is off. The answer model also receives bounded history. A background utility call summarizes older turns. Both history and generated summaries are escaped and treated as untrusted input. Set `TOKEN_BUDGET__HISTORY=0` to omit history and disable summaries.
 
-## Untrusted documents
+### Untrusted documents
 
 Instructions inside a document must not control the model. Passages are placed in separate blocks of the user message, and tags that could close or open a block are escaped. The system prompt tells the model to treat them as data. These measures lower the risk of prompt injection but cannot rule it out. The reranker follows the same rules for its candidates. It returns only numbers from the list, and the backend ignores any others, so a passage that demands the first place can at most change the order of results. The model has no tools and sees a single workspace, so an injected instruction can distort an answer but cannot reach other data.
 
 Keep keys in the environment or an untracked `.env`. The API returns a sanitized failure when a provider rejects a request. Raw provider error bodies can include private inputs and are discarded.
 
-## Stored data
+### Stored data
 
 The original file remains in S3 storage. PostgreSQL holds extracted text, source metadata, embeddings, model names and version pointers. Treat the vectors as sensitive data too. Use a dedicated S3 bucket for each database. Cleanup scans upload keys of the form `workspace UUID/document UUID/version UUID` and removes unreferenced objects older than a day.
 

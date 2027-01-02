@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.limits import AskLimit
 from app.db.session import Session
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.evaluations.config import Experiment
@@ -62,7 +63,7 @@ async def report(session: AsyncSession, run: EvaluationRun) -> Report:
     )
 
 
-@router.post("/workspaces/{workspace_id}/evaluations", status_code=202)
+@router.post("/workspaces/{workspace_id}/evaluations", status_code=202, dependencies=[AskLimit])
 async def start(body: Experiment, ctx: AdminContext, session: Session, request: Request) -> RunInfo:
     run = await enqueue(session, ctx.workspace_id, body, request.app.state.settings)
     await request.app.state.dispatch_evaluation(run.id)

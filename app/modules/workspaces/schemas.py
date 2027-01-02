@@ -23,6 +23,8 @@ Strategy = Annotated[ChunkStrategy, Field(strict=False)]
 TopK = Annotated[int, Field(ge=1, le=100)]
 Temperature = Annotated[float, Field(ge=0, le=2)]
 SearchMode = Literal["vector", "keyword", "hybrid"]
+Usd = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)]
+BudgetAction = Literal["reject", "cheaper_model"]
 
 
 class WorkspaceSettings(BaseModel):
@@ -42,6 +44,15 @@ class WorkspaceSettings(BaseModel):
     reranking_enabled: bool = True
     query_rewriting_enabled: bool = False
     citations_required: bool = True
+    daily_budget_usd: Usd | None = Field(
+        default=None, description="Лимит за сутки UTC. Не может превысить лимит платформы"
+    )
+    monthly_budget_usd: Usd | None = Field(default=None, description="Лимит за месяц UTC")
+    budget_action: BudgetAction = Field(
+        default="reject",
+        description="После лимита пространства: отказ или ответы модели LLM_BUDGET_MODEL. "
+        "После лимита платформы всегда отказ",
+    )
 
     @model_validator(mode="after")
     def check_limits(self) -> Self:
@@ -71,6 +82,9 @@ class SettingsPatch(TypedDict, total=False):
     reranking_enabled: bool
     query_rewriting_enabled: bool
     citations_required: bool
+    daily_budget_usd: Usd | None
+    monthly_budget_usd: Usd | None
+    budget_action: BudgetAction
 
 
 @with_config(ConfigDict(extra="forbid"))

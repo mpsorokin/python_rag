@@ -34,6 +34,14 @@ class LLMRateLimitError(LLMError):
     fallback = True
 
 
+class LLMThrottledError(LLMError):
+    """Our own limit for the provider account is used up. The model itself is healthy."""
+
+    code = "llm_busy"
+    public_message = "Too many model requests at the moment"
+    fallback = True
+
+
 class LLMTimeoutError(LLMError):
     status_code = HTTPStatus.GATEWAY_TIMEOUT
     code = "llm_timeout"

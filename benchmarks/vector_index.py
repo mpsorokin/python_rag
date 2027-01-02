@@ -17,7 +17,8 @@ from app.db.session import create_engine
 
 TOP_K = 10
 QUERIES = 100
-SIZES = (1_000, 10_000)
+SIZES = (1_000, 10_000, 100_000)
+BATCH = 5_000
 SEARCH = "SELECT id FROM vector_bench ORDER BY embedding <=> $1 LIMIT $2"
 
 
@@ -48,21 +49,26 @@ async def measure(
     return results
 
 
-async def compare(conn: AsyncConnection, rows: list[tuple[int, str]], queries: list[str]) -> None:
-    print(f"\n{len(rows)} vectors")
+async def compare(conn: AsyncConnection, vectors: np.ndarray, queries: list[str]) -> None:
+    size = len(vectors)
+    print(f"\n{size} vectors")
     await conn.exec_driver_sql(
         "CREATE TEMP TABLE vector_bench (id int, embedding vector(1024)) ON COMMIT DROP"
     )
     # Keep vector pages in the planner's cost estimate instead of hiding them in TOAST.
     await conn.exec_driver_sql("ALTER TABLE vector_bench ALTER embedding SET STORAGE PLAIN")
-    await conn.exec_driver_sql("INSERT INTO vector_bench VALUES ($1, $2)", rows)
+    for first in range(0, size, BATCH):
+        # The text form takes several times more memory than the matrix.
+        batch = enumerate(vectors[first : first + BATCH], first)
+        rows = [(i, Vector(vector).to_text()) for i, vector in batch]
+        await conn.exec_driver_sql("INSERT INTO vector_bench VALUES ($1, $2)", rows)
     await conn.exec_driver_sql("ANALYZE vector_bench")
     print("Exact")
     exact = await measure(conn, queries, None)
-    if len(rows) == 1_000:
+    if size == 1_000:
         # At this scale the planner prefers a sequential scan even with an index.
         await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
-    lists = round(math.sqrt(len(rows)))
+    lists = round(math.sqrt(size))
     probes = round(math.sqrt(lists))
     await conn.exec_driver_sql(f"SET LOCAL ivfflat.probes = {probes}")
     for method, sql in (
@@ -83,10 +89,11 @@ async def compare(conn: AsyncConnection, rows: list[tuple[int, str]], queries: l
         await conn.exec_driver_sql("DROP INDEX pg_temp.bench_idx")
 
 
-async def run(path: Path) -> None:
-    data = np.load(path, allow_pickle=False)[: max(SIZES) + QUERIES].astype(np.float32)
-    if data.shape != (max(SIZES) + QUERIES, 1024) or not np.isfinite(data).all():
-        raise ValueError("Expected at least 10100 finite 1024-dimensional vectors")
+async def run(path: Path, sizes: list[int]) -> None:
+    count = max(sizes) + QUERIES
+    data = np.load(path, allow_pickle=False)[:count].astype(np.float32)
+    if data.shape != (count, 1024) or not np.isfinite(data).all():
+        raise ValueError(f"Expected at least {count} finite 1024-dimensional vectors")
     # Neighboring Wikipedia paragraphs tend to be from the same article. Shuffle
     # before holding out the same disjoint queries for both corpus sizes.
     rng = np.random.default_rng(42)
@@ -96,22 +103,24 @@ async def run(path: Path) -> None:
         raise ValueError("Cosine search excludes zero vectors")
     data /= norms
     data[:-QUERIES] += rng.normal(0, 0.001, data[:-QUERIES].shape)
-    rows = [(i, Vector(v).to_text()) for i, v in enumerate(data[:-QUERIES])]
     queries = [Vector(v).to_text() for v in data[-QUERIES:]]
     engine = create_engine(get_settings())
     try:
-        for size in SIZES:
+        for size in sizes:
+            # Keep the table, its index and the graph in memory at every size.
+            megabytes = 256 if size <= 10_000 else 2048
+            maintenance = 128 if size <= 10_000 else 2048
             async with engine.begin() as conn:
                 version = await conn.exec_driver_sql(
                     "SELECT version(), extversion, current_setting('shared_buffers') "
                     "FROM pg_extension WHERE extname='vector'"
                 )
                 print(version.one())
-                await conn.exec_driver_sql("SET temp_buffers = '256MB'")
-                await conn.exec_driver_sql("SET LOCAL maintenance_work_mem = '128MB'")
+                await conn.exec_driver_sql(f"SET temp_buffers = '{megabytes}MB'")
+                await conn.exec_driver_sql(f"SET LOCAL maintenance_work_mem = '{maintenance}MB'")
                 await conn.exec_driver_sql("SET LOCAL max_parallel_maintenance_workers = 0")
                 await conn.exec_driver_sql("SET LOCAL hnsw.ef_search = 100")
-                await compare(conn, rows[:size], queries)
+                await compare(conn, data[:size], queries)
     finally:
         await engine.dispose()
 
@@ -119,4 +128,6 @@ async def run(path: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("embeddings", type=Path, help="Numpy .npy matrix of real embeddings")
-    asyncio.run(run(parser.parse_args().embeddings))
+    parser.add_argument("--sizes", type=int, nargs="+", default=SIZES[:2], choices=SIZES)
+    args = parser.parse_args()
+    asyncio.run(run(args.embeddings, args.sizes))

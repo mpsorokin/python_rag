@@ -4,6 +4,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 import anthropic
@@ -44,6 +45,9 @@ class ModelAdapter(LLMProvider):
         self.name = model.name
         self._reported: set[str] = set()
 
+    def cost(self, usage: TokenUsage) -> Decimal:
+        return self.model.usd_per_million.cost(usage)
+
     def _parameters(self, options: GenerationOptions) -> _Parameters:
         """Drop what the model does not support instead of failing the request."""
         model = self.model
@@ -77,7 +81,7 @@ class ModelAdapter(LLMProvider):
         if usage is None:
             logger.warning("llm_usage_missing", extra={"model": self.name})
             usage = TokenUsage()
-        return StreamEnd(usage, self.name, stop_reason, self.model.usd_per_million.cost(usage))
+        return StreamEnd(usage, self.name, stop_reason, self.cost(usage))
 
 
 def _split_system(messages: Sequence[Message]) -> tuple[str, list[Message]]:

@@ -115,7 +115,9 @@ class FakeEmbeddingProvider(EmbeddingProvider):
 def create_provider(settings: Settings, client: httpx.AsyncClient) -> EmbeddingProvider:
     match settings.embedding_provider:
         case "openai":
-            return OpenAIEmbeddingProvider(client, settings.openai_api_key)
+            provider = OpenAIEmbeddingProvider(client, settings.openai_api_key)
+            provider.url = settings.openai_base_url.rstrip("/") + "/embeddings"
+            return provider
         case "voyage":
             return VoyageEmbeddingProvider(client, settings.voyage_api_key)
         case "fake":

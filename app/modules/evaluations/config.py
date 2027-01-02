@@ -172,7 +172,7 @@ def snapshot(exp: Experiment, settings: Settings) -> dict[str, Any]:
         "repetitions": exp.repetitions,
         "questions": [q.id for q in exp.questions()],
         "concurrency": 1,
-        "rpm": 190,
+        "rpm": settings.minimax_rpm,
         "cache": False,
         "fallback": False,
     }

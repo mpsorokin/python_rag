@@ -5,6 +5,7 @@ import logging
 import random
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
+from decimal import Decimal
 from time import monotonic
 
 from app.providers.llm.base import (
@@ -13,10 +14,12 @@ from app.providers.llm.base import (
     LLMResult,
     Message,
     StreamEvent,
+    TokenUsage,
 )
 from app.providers.llm.errors import (
     LLMAccountError,
     LLMError,
+    LLMThrottledError,
     LLMTimeoutError,
     LLMUnavailableError,
 )
@@ -53,8 +56,6 @@ class _CircuitBreaker:
 class FallbackLLMProvider(LLMProvider):
     """Try models in order. A rejected request is not retried, as it would fail everywhere."""
 
-    name = "fallback"
-
     def __init__(
         self,
         providers: Sequence[LLMProvider],
@@ -67,8 +68,13 @@ class FallbackLLMProvider(LLMProvider):
         self._candidates = [
             (provider, _CircuitBreaker(failure_threshold, cooldown)) for provider in providers
         ]
+        # Calls without a result are attributed to the first model.
+        self.name = providers[0].name if providers else "none"
         self._timeout = timeout
         self._attempts = attempts
+
+    def cost(self, usage: TokenUsage) -> Decimal:
+        return max((item.cost(usage) for item, _ in self._candidates), default=Decimal(0))
 
     async def generate(self, messages: Sequence[Message], options: GenerationOptions) -> LLMResult:
         return await self._run(lambda provider: provider.generate(messages, options))
@@ -103,7 +109,8 @@ class FallbackLLMProvider(LLMProvider):
             except LLMError as exc:
                 if not exc.fallback:
                     raise
-                breaker.record_failure(exc)
+                if not isinstance(exc, LLMThrottledError):
+                    breaker.record_failure(exc)
                 logger.warning(
                     "llm_provider_failed", extra={"model": provider.name, "code": exc.code}
                 )

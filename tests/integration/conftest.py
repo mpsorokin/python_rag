@@ -112,3 +112,26 @@ async def app(
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test/api/v1") as api:
         yield api
+
+
+@pytest.fixture
+def isolated_db(db_settings: Settings) -> Iterator[Settings]:
+    # Concurrent requests need independent commits. Clone the migrated database per test.
+    with temporary_database(template=db_settings.postgres_db) as settings:
+        yield settings
+
+
+@pytest.fixture
+async def concurrent_app(isolated_db: Settings) -> AsyncIterator[FastAPI]:
+    app = create_app(isolated_db)
+    async with lifespan(app):
+        use_inline_worker(app)
+        yield app
+
+
+@pytest.fixture
+async def concurrent_client(concurrent_app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(
+        transport=ASGITransport(concurrent_app), base_url="http://test/api/v1"
+    ) as client:
+        yield client

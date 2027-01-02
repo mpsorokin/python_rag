@@ -1,6 +1,8 @@
 """Metered model calls, shared by answers and internal steps."""
 
+import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
@@ -11,6 +13,7 @@ from uuid import UUID
 from fastapi import Depends, Request
 from pydantic import BaseModel, ValidationError
 
+from app.modules.usage.budget import Budget
 from app.modules.usage.models import LLMUsage
 from app.modules.usage.service import UsageRecorder
 from app.providers.llm.base import (
@@ -20,21 +23,35 @@ from app.providers.llm.base import (
     Message,
     StopReason,
     StreamEnd,
+    TokenUsage,
 )
 from app.providers.llm.errors import (
     LLMIncompleteError,
     LLMInvalidJSONError,
     LLMRefusalError,
+    LLMTimeoutError,
     LLMUnavailableError,
 )
+from app.rag.tokens import estimate_tokens
+
+logger = logging.getLogger(__name__)
 
 _JSON_START = re.compile(r"[{\[]")
 
 
 class LLMService:
-    def __init__(self, provider: LLMProvider, record: UsageRecorder) -> None:
+    def __init__(
+        self,
+        provider: LLMProvider,
+        record: UsageRecorder,
+        budget: Budget | None = None,
+        economy: LLMProvider | None = None,
+    ) -> None:
+        """The economy model answers for workspaces that prefer it to a refusal."""
         self._provider = provider
         self._record = record
+        self._budget = budget
+        self._economy = economy
 
     async def generate(
         self,
@@ -47,22 +64,69 @@ class LLMService:
         on_text: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResult:
         """Return visible text. It may be cut short, which the stop reason tells."""
+
+        async def call(provider: LLMProvider) -> LLMResult:
+            return await self._call(
+                provider, workspace_id, operation, messages, options, prompt_version, on_text
+            )
+
+        if self._budget is None:
+            return await call(self._provider)
+        amount = self._provider.max_cost(messages, options)
+        economy = self._economy
+        economy_amount = economy.max_cost(messages, options) if economy else None
+        async with self._budget.hold(workspace_id, amount, economy_amount) as hold:
+            return await call(economy if hold.economy and economy else self._provider)
+
+    async def _call(
+        self,
+        provider: LLMProvider,
+        workspace_id: UUID,
+        operation: str,
+        messages: Sequence[Message],
+        options: GenerationOptions,
+        prompt_version: str,
+        on_text: Callable[[str], Awaitable[None]] | None,
+    ) -> LLMResult:
         start = perf_counter()
-        if on_text is None:
-            result = await self._provider.generate(messages, options)
-        else:
-            parts: list[str] = []
-            end = None
-            async with aclosing(self._provider.stream(messages, options)) as events:
-                async for event in events:
-                    if isinstance(event, StreamEnd):
-                        end = event
-                    else:
-                        parts.append(event.text)
-                        await on_text(event.text)
-            if end is None:
-                raise LLMUnavailableError
-            result = LLMResult("".join(parts), end.usage, end.model, end.stop_reason, end.cost_usd)
+        parts: list[str] = []
+        try:
+            if on_text is None:
+                result = await provider.generate(messages, options)
+            else:
+                end = None
+                async with aclosing(provider.stream(messages, options)) as events:
+                    async for event in events:
+                        if isinstance(event, StreamEnd):
+                            end = event
+                        else:
+                            parts.append(event.text)
+                            await on_text(event.text)
+                if end is None:
+                    raise LLMUnavailableError
+                text = "".join(parts)
+                result = LLMResult(text, end.usage, end.model, end.stop_reason, end.cost_usd)
+        except BaseException as exc:
+            # The provider bills a call that we abandon. Otherwise disconnecting before the end
+            # of every answer would bypass the spending limits.
+            if parts or isinstance(exc, asyncio.CancelledError | LLMTimeoutError):
+                tokens = TokenUsage(
+                    sum(estimate_tokens(item.content) for item in messages),
+                    estimate_tokens("".join(parts)),
+                )
+                usage = LLMUsage(
+                    workspace_id=workspace_id,
+                    operation=operation,
+                    model=provider.name,
+                    input_tokens=tokens.input_tokens,
+                    output_tokens=tokens.output_tokens,
+                    cost_usd=provider.cost(tokens),
+                    latency_ms=round((perf_counter() - start) * 1000),
+                    prompt_version=prompt_version,
+                    estimated=True,
+                )
+                await asyncio.shield(self._record_interrupted(usage))
+            raise
         # Refusals and empty answers are billed too, so record them before raising.
         await self._record(
             LLMUsage(
@@ -82,6 +146,13 @@ class LLMService:
             # Reasoning can consume the whole output limit.
             raise LLMIncompleteError
         return result
+
+    async def _record_interrupted(self, usage: LLMUsage) -> None:
+        try:
+            await self._record(usage)
+        except Exception:
+            # Do not replace the original error or swallow a cancellation.
+            logger.exception("usage_not_recorded")
 
     async def generate_json[T: BaseModel](
         self,

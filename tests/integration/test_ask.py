@@ -121,9 +121,13 @@ async def test_ask_verifies_citations_and_records_usage(
 
     events = {record.message: record.__dict__ for record in caplog.records}
     assert events["llm_fallback_used"]["failed_models"] == ["stub"]
-    completed = events["rag_completed"]
+    completed = events["rag_pipeline_completed"]
     assert completed["invalid_citation_ratio"] == 0.5
-    assert set(completed["timings_ms"]) == {"retrieval", "context", "generation", "verification"}
+    assert (completed["status"], completed["answer_status"]) == ("success", "answered")
+    assert (completed["retrieved_chunks"], completed["selected_chunks"]) == (1, 1)
+    assert (completed["input_tokens"], completed["output_tokens"]) == (120, 30)
+    for stage in ("embedding", "retrieval", "reranking", "generation", "total"):
+        assert completed[f"{stage}_ms"] >= 0
     assert "token TTL" not in str(completed)
 
     outsider = await sign_up(client, "outsider@example.com")

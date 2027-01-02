@@ -32,6 +32,7 @@ from app.providers.llm.errors import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMRequestError,
+    LLMThrottledError,
     LLMTimeoutError,
     LLMUnavailableError,
 )
@@ -271,6 +272,40 @@ async def test_circuit_opens_and_recovers(monkeypatch: pytest.MonkeyPatch) -> No
     assert len(primary.calls) == 2
     now += 30
     assert (await provider.generate(MESSAGES, OPTIONS)).text == "recovered"
+
+
+async def test_own_rate_limit_does_not_open_the_circuit() -> None:
+    """The model works. Waiting for our own limit must not switch it off for everyone."""
+    primary = ScriptedProvider("primary", *[LLMThrottledError(retry_after=4)] * 5, "answer")
+    provider = FallbackLLMProvider([primary], failure_threshold=2)
+    for _ in range(5):
+        with pytest.raises(LLMThrottledError) as error:
+            await provider.generate(MESSAGES, OPTIONS)
+        assert error.value.retry_after == 4
+    assert (await provider.generate(MESSAGES, OPTIONS)).text == "answer"
+    backup = ScriptedProvider("backup", "other")
+    busy = ScriptedProvider("busy", LLMThrottledError())
+    assert (await FallbackLLMProvider([busy, backup]).generate(MESSAGES, OPTIONS)).text == "other"
+
+
+def test_reservation_covers_the_highest_possible_cost(fake_settings: Settings) -> None:
+    settings = fake_settings.model_copy(
+        update={
+            "minimax_api_key": SecretStr("key"),
+            "openai_api_key": SecretStr("key"),
+            "llm_answer_model": "MiniMax-M3.1-Flash",
+            "llm_fallback_models": "gpt-6-luna",
+        }
+    )
+    provider = create_llm(settings)
+    assert provider.name == "MiniMax-M3.1-Flash"
+    models = load_models()
+    text = [Message("user", "Сколько стоит? 🧾" * 50)]
+    bound = provider.max_cost(text, OPTIONS)
+    # Three bytes of Cyrillic text or more per token in practice, and one in the worst case.
+    worst = TokenUsage(len(text[0].content.encode()), 1)
+    for name in ("MiniMax-M3.1-Flash", "gpt-6-luna"):
+        assert bound > models[name].usd_per_million.cost(worst)
 
 
 async def test_stream_switches_models_only_before_the_first_token() -> None:

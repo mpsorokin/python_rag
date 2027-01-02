@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, delete, select, update
+from sqlalchemy import ColumnElement, Select, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +44,24 @@ async def insert_document(session: AsyncSession, ctx: WorkspaceContext, document
         .returning(Document.id)
     )
     return inserted is not None
+
+
+async def lock_quota(session: AsyncSession, ctx: WorkspaceContext) -> None:
+    """Serialize uploads to one workspace without blocking readers of its row."""
+    await session.execute(
+        select(Workspace.id).where(Workspace.id == ctx.workspace_id).with_for_update(key_share=True)
+    )
+
+
+async def stored_files(session: AsyncSession, ctx: WorkspaceContext) -> tuple[int, int]:
+    """Number and total size. Versions of a document share one file."""
+    row = await session.execute(
+        select(func.count(), func.coalesce(func.sum(Document.size_bytes), 0)).where(
+            Document.workspace_id == ctx.workspace_id
+        )
+    )
+    count, size = row.one()
+    return count, int(size)
 
 
 async def find_duplicate(session: AsyncSession, ctx: WorkspaceContext, sha256: str) -> UUID | None:

@@ -3,8 +3,9 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.modules.documents import repository
-from app.modules.documents.errors import DuplicateDocumentError
+from app.modules.documents.errors import DuplicateDocumentError, QuotaExceededError
 from app.modules.documents.models import Document, DocumentVersion, IngestionJob
 from app.modules.documents.schemas import DocumentResponse
 from app.modules.documents.uploads import IncomingFile
@@ -21,9 +22,16 @@ async def create_document(
     ctx: WorkspaceContext,
     user_id: UUID | None,
     upload: IncomingFile,
+    settings: Settings | None = None,
 ) -> tuple[DocumentResponse, UUID]:
-    """Store the file, then register it. Returns the document and its ingestion job."""
+    """Store the file, then register it. Returns the document and its ingestion job.
+
+    Quotas apply only with settings. Operator scripts can do without them.
+    """
     duplicate = await repository.find_duplicate(session, ctx, upload.sha256)
+    if duplicate is None:
+        # Do not send a file to the storage only to delete it again.
+        await _check_quota(session, ctx, settings, added=1, size=upload.size)
     # Release the connection while the file is being sent to the storage.
     await session.commit()
     if duplicate is not None:
@@ -42,6 +50,7 @@ async def create_document(
             sha256=upload.sha256,
             uploaded_by=user_id,
         )
+        await repository.lock_quota(session, ctx)
         try:
             inserted = await repository.insert_document(session, ctx, document)
         except IntegrityError as exc:
@@ -50,6 +59,8 @@ async def create_document(
         if not inserted:
             duplicate = await repository.find_duplicate(session, ctx, upload.sha256)
             raise DuplicateDocumentError(duplicate or document_id)
+        # The row is already counted. Concurrent uploads wait for the lock.
+        await _check_quota(session, ctx, settings)
         job_id = await _add_version(session, ctx, document_id, version_id, 1, storage_key)
         response = await repository.get_document(session, ctx, document_id)
         await session.commit()
@@ -83,6 +94,23 @@ async def delete_document(session: AsyncSession, ctx: WorkspaceContext, document
 
 def document_prefix(ctx: WorkspaceContext, document_id: UUID) -> str:
     return f"{ctx.workspace_id}/{document_id}/"
+
+
+async def _check_quota(
+    session: AsyncSession,
+    ctx: WorkspaceContext,
+    settings: Settings | None,
+    *,
+    added: int = 0,
+    size: int = 0,
+) -> None:
+    if settings is None:
+        return
+    count, stored = await repository.stored_files(session, ctx)
+    if count + added > settings.max_documents:
+        raise QuotaExceededError("documents", settings.max_documents)
+    if stored + size > settings.max_storage_mb * 2**20:
+        raise QuotaExceededError("storage_mb", settings.max_storage_mb)
 
 
 async def _add_version(

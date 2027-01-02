@@ -1,5 +1,6 @@
 """Application errors and a common error response."""
 
+import math
 from http import HTTPStatus
 from typing import Any
 
@@ -17,6 +18,8 @@ class AppError(Exception):
 
     status_code: int = HTTPStatus.BAD_REQUEST
     code: str = "bad_request"
+    # Seconds until a retry makes sense. Sent as Retry-After if positive.
+    retry_after: float = 0
 
     def __init__(self, message: str, *, details: Any = None) -> None:
         super().__init__(message)
@@ -42,7 +45,8 @@ def error_response(
 
 async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)  # noqa: S101 - guaranteed by add_exception_handler
-    return error_response(exc.status_code, exc.code, exc.message, exc.details)
+    headers = {"Retry-After": str(math.ceil(exc.retry_after))} if exc.retry_after > 0 else None
+    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers)
 
 
 async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:

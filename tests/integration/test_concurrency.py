@@ -1,46 +1,18 @@
 import asyncio
-from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 
-from app.core.config import Settings
-from app.main import create_app, lifespan
 from app.modules.documents.models import IngestionJob
 from app.rag.retrieval.vector import VectorRetriever
-from tests.database import temporary_database
-from tests.integration.conftest import use_inline_worker
 from tests.integration.helpers import create_workspace, invite, sign_up, upload
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-def isolated_db(db_settings: Settings) -> Iterator[Settings]:
-    # Concurrent requests need independent commits. Clone the migrated database per test.
-    with temporary_database(template=db_settings.postgres_db) as settings:
-        yield settings
-
-
-@pytest.fixture
-async def concurrent_app(isolated_db: Settings) -> AsyncIterator[FastAPI]:
-    app = create_app(isolated_db)
-    async with lifespan(app):
-        use_inline_worker(app)
-        yield app
-
-
-@pytest.fixture
-async def concurrent_client(concurrent_app: FastAPI) -> AsyncIterator[AsyncClient]:
-    async with AsyncClient(
-        transport=ASGITransport(concurrent_app), base_url="http://test/api/v1"
-    ) as client:
-        yield client
 
 
 async def test_two_refresh_requests_revoke_the_winning_pair(concurrent_client: AsyncClient) -> None:

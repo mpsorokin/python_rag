@@ -14,6 +14,11 @@ One local run on 2027-01-01. The [full plans and timings](vector-index-plans.txt
 | 10,000 | Exact | 1.000 | 5.66 | 6.55 | — | — |
 | 10,000 | HNSW | 0.997 | 1.62 | 2.45 | 2.455 | 78.13 |
 | 10,000 | IVFFlat | 0.973 | 1.21 | 1.53 | 0.925 | 78.91 |
+| 100,000 | Exact | 1.000 | 57.58 | 77.40 | — | — |
+| 100,000 | HNSW | 0.991 | 2.47 | 3.36 | 47.102 | 781.26 |
+| 100,000 | IVFFlat | 0.930 | 5.03 | 11.09 | 6.093 | 783.73 |
+
+The rows for 100,000 come from a separate run on 2027-01-02 with a second shard, a new shuffle, 2 GiB of temporary buffers and maintenance memory, and 316 lists with 18 probes for IVFFlat. At this size HNSW is faster than IVFFlat and finds more neighbors. The decision stands. [Performance under load](performance.md) repeats the measurement through the application and has the commands.
 
 The index benchmark measures client round trips to PostgreSQL over loopback, including query vector transfer and reading the top ten IDs. It excludes text embedding, HTTP, workspace authorization and joins. Recall measures overlap with exact neighbors. It cannot establish relevance to user questions or compare embedding providers.
 

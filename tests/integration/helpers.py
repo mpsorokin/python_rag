@@ -1,6 +1,19 @@
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
 from httpx import AsyncClient
+
+from app.providers.llm.base import (
+    GenerationOptions,
+    LLMProvider,
+    Message,
+    StopReason,
+    StreamEnd,
+    StreamEvent,
+    TextDelta,
+    TokenUsage,
+)
 
 PASSWORD = "example-test-password"
 
@@ -15,6 +28,37 @@ class Account:
     @property
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.access}"}
+
+
+class SpyLLM(LLMProvider):
+    """Remember everything sent to the model. Every call costs the same."""
+
+    def __init__(
+        self,
+        reply: str = "Noted [1].",
+        *,
+        name: str = "spy",
+        price: str = "0",
+        bound: str | None = None,
+    ) -> None:
+        self.name = name
+        self.sent: list[str] = []
+        self._reply = reply
+        self._price = Decimal(price)
+        self._bound = Decimal(bound or price)
+
+    def cost(self, usage: TokenUsage) -> Decimal:
+        return self._price
+
+    def max_cost(self, messages: Sequence[Message], options: GenerationOptions) -> Decimal:
+        return self._bound
+
+    async def stream(
+        self, messages: Sequence[Message], options: GenerationOptions
+    ) -> AsyncGenerator[StreamEvent, None]:
+        self.sent.append("\n".join(item.content for item in messages))
+        yield TextDelta(self._reply)
+        yield StreamEnd(TokenUsage(100, 10), self.name, StopReason.END, self._price)
 
 
 async def sign_up(client: AsyncClient, email: str = "owner@example.com") -> Account:

@@ -25,7 +25,7 @@ from app.rag.loaders.text import looks_like_text
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 # Boundaries and part headers around the file.
-_MULTIPART_OVERHEAD = 64 * 1024
+MULTIPART_OVERHEAD = 64 * 1024
 _HEAD_BYTES = 8 * 1024
 _EXTENSIONS = {
     ".txt": DocumentFormat.TXT,
@@ -79,7 +79,7 @@ async def _limited(request: Request) -> AsyncGenerator[bytes, None]:
     received = 0
     async for chunk in request.stream():
         received += len(chunk)
-        if received > MAX_FILE_BYTES + _MULTIPART_OVERHEAD:
+        if received > MAX_FILE_BYTES + MULTIPART_OVERHEAD:
             raise FileTooLargeError
         yield chunk
 

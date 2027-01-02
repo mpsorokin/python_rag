@@ -23,6 +23,17 @@ class DuplicateDocumentError(AppError):
         )
 
 
+class QuotaExceededError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "quota_exceeded"
+
+    def __init__(self, resource: str, limit: int) -> None:
+        super().__init__(
+            "The workspace has reached its storage quota. Delete documents to free space",
+            details={"resource": resource, "limit": limit},
+        )
+
+
 class InvalidUploadError(AppError):
     code = "invalid_upload"
 

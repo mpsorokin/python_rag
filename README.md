@@ -266,7 +266,7 @@ Use `--export "$RUN_ID"` to read results without executing any questions. All th
 
 Admins and owners can submit `POST /api/v1/workspaces/{workspace_id}/evaluations` with `{"suite":"keyword","budget_usd":"0.01"}`. The API returns 202 and a run ID. Any member can use `GET /api/v1/evaluations/{run_id}` to read the configuration, status, spend and individual results. Workers commit after each question. Beat requeues interrupted jobs after the five-minute lease expires. Use the CLI to resume a failed run after fixing the cause. A budget stop is terminal.
 
-Each run processes one question at a time. Redis spaces LLM starts across evaluation workers by at least 316 ms, including retries. Before billed calls the runner reserves an estimated upper bound using input bytes, framing and the maximum output allowance. Returned usage replaces the estimate. Calls interrupted before usage arrives can leave a reservation. The ceiling applies to local estimates, not the provider invoice. Query costs exclude the judge and index build. The run total includes both.
+Each run processes one question at a time. Every LLM call, including retries, waits for the limit of the MiniMax account that evaluation shares with the API (`MINIMAX_RPM`), and questions from users go first. The budget of a run must fit into the remaining spending limit of its workspace. Before billed calls the runner reserves an estimated upper bound using input bytes, framing and the maximum output allowance. Returned usage replaces the estimate. Calls interrupted before usage arrives can leave a reservation. The ceiling applies to local estimates, not the provider invoice. Query costs exclude the judge and index build. The run total includes both.
 
 For calibration export a blinded sample of 20 distinct dev answers. A reviewer fills in `human.faithful`, `human.relevant` and `human.supported_ids` in each JSONL record. Preserve the IDs and answer text.
 
@@ -276,6 +276,34 @@ uv run python -m scripts.evaluation_report dev.json --output reviewed.md --label
 ```
 
 To compare completed exports with identical questions, corpus and retrieval variants, add `--baseline previous.json` for each baseline. The script pairs observations by question ID. For the [MiniMax comparison](benchmarks/README.md), each run used `--temporary --suite keyword-dev --budget-usd 0.05`. Set both effort variables to the same level for each run (`low`, `medium` or `high`).
+
+## Limits, spending and metrics
+
+Requests are limited by IP, email, user and workspace. A rejected request gets 429 with `Retry-After`. Each workspace also has quotas for documents, storage, parallel answers and spending. The defaults are in `.env.example`, and the full list with the behavior during a Redis outage is in [docs/security.md](docs/security.md#limits).
+
+| Method and path | What it returns |
+|---|---|
+| `GET /workspaces/{id}/usage?from&to` | Calls, tokens and cost by day, model and operation, with the state of the daily and monthly limits |
+| `GET /workspaces/{id}/analytics?from&to` | Latency by day, model and operation, chat replies by status, feedback and storage |
+| `GET /metrics` | Prometheus metrics of the API. Needs `METRICS_TOKEN` and must not be reachable from outside |
+
+Both reports are for owners and admins and cover up to 92 days in UTC. Owners can lower the spending limits in the workspace settings:
+
+```json
+{"settings": {"daily_budget_usd": 1, "monthly_budget_usd": 10, "budget_action": "cheaper_model"}}
+```
+
+After this limit `reject` returns 402 `budget_exceeded`. `cheaper_model` continues with `LLM_BUDGET_MODEL` until the limit of the platform. Without that variable it also rejects.
+
+Each question ends with one `rag_pipeline_completed` log record: the duration of every stage, retrieved and selected chunks, tokens and status. In Prometheus the same stages show where the time goes:
+
+```promql
+histogram_quantile(0.95, sum by (stage, le) (rate(rag_stage_duration_seconds_bucket[5m])))
+```
+
+Measured latencies and limits under load are in [docs/benchmarks/performance.md](docs/benchmarks/performance.md).
+
+**An M Plan key may allow fewer requests than the default `MINIMAX_RPM=200`.** In one test about 45 requests within 20 seconds led to a rejection. Lower the value if `llm_provider_failed` with `llm_rate_limited` appears in the log.
 
 ## Development
 
