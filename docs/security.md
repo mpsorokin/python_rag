@@ -10,7 +10,7 @@ With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk t
 - [Voyage embeddings](https://docs.voyageai.com/reference/embeddings-api) use `voyage-4` with separate document and query input types and truncation disabled.
 - The test provider makes no external API calls and has no semantic capabilities.
 
-`POST /ask` also sends the question and up to `context_top_k` passages with their filenames and section titles to the answer model. This is MiniMax by default. If a MiniMax model fails and `OPENAI_API_KEY` is set, OpenAI receives the same content. Remove `gpt-6-luna` from `LLM_FALLBACK_MODELS` to prevent that.
+`POST /ask` also sends the question and up to `context_top_k` passages with their filenames and section titles to the answer model. The default is `MiniMax-M3.1-Flash`. Fallback is disabled by default. Adding a model to `LLM_FALLBACK_MODELS` allows its provider to receive the same input if the primary model fails. Setting `OPENAI_API_KEY` alone only enables OpenAI embeddings.
 
 Two search steps use the utility model, which is also MiniMax by default. Reranking is on by default and sends the query with up to 30 passages, at most 4,000 characters each, for `/search`, `/retrieve` and `/ask`. Query rewriting is off by default and sends the query alone. Turn them off with `reranking_enabled` and `query_rewriting_enabled` in the workspace settings. With `search_mode: keyword`, queries are not sent to the embedding provider.
 

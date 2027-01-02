@@ -34,7 +34,7 @@ DATASET = Path("datasets/eval/mini")
 CONTEXT_CHUNKS = 5
 RATE_LIMIT_RETRIES = 6
 RATE_LIMIT_PAUSE = 30.0
-# The model and the effort it would use in production.
+# Effort settings for explicitly requested comparisons.
 MODELS: tuple[tuple[str, Effort], ...] = (
     ("MiniMax-M4", "low"),
     ("MiniMax-M3.1-Flash", "low"),
@@ -217,6 +217,12 @@ async def measure(
     )
 
 
+def selected_models(names: list[str], settings: Settings) -> list[tuple[str, Effort]]:
+    if not names:
+        return [(settings.llm_answer_model, settings.llm_answer_effort)]
+    return [(name, effort) for name, effort in MODELS if name in names]
+
+
 async def run(names: list[str], per_minute: float) -> None:
     pacer = Pacer(per_minute)
     questions = load_questions(DATASET / "questions.jsonl")
@@ -224,8 +230,7 @@ async def run(names: list[str], per_minute: float) -> None:
     rows = await asyncio.gather(
         *(
             measure(name, effort, questions, chunks, pacer)
-            for name, effort in MODELS
-            if name in names
+            for name, effort in selected_models(names, get_settings())
         )
     )
     print(
@@ -238,9 +243,11 @@ async def run(names: list[str], per_minute: float) -> None:
 if __name__ == "__main__":
     known = [name for name, _ in MODELS]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("models", nargs="*", default=known, help="Subset of models to compare")
+    parser.add_argument("models", nargs="*", help="Models to compare (default: LLM_ANSWER_MODEL)")
     parser.add_argument(
         "--rpm", type=float, default=150, help="Requests per minute. An M Plan key needs about 20"
     )
     args = parser.parse_args()
+    if unknown := set(args.models) - set(known):
+        parser.error(f"unknown models: {', '.join(sorted(unknown))}")
     asyncio.run(run(args.models, args.rpm))
