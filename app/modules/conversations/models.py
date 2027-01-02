@@ -1,12 +1,15 @@
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
+    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -57,6 +60,8 @@ class ChatMessage(Base):
     variant: Mapped[int] = mapped_column(default=1)
     role: Mapped[str]
     content: Mapped[str]
+    reviewed_content: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str]
     filters: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     usage: Mapped[dict[str, int] | None] = mapped_column(JSONB)

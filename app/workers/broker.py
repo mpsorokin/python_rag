@@ -12,6 +12,7 @@ from app.core.config import Settings
 logger = logging.getLogger(__name__)
 
 INGEST = "knowledgehub.ingest"
+OCR = "knowledgehub.ocr"
 EVALUATE = "knowledgehub.evaluate"
 RECOVER = "knowledgehub.recover"
 CLEANUP = "knowledgehub.cleanup"
@@ -23,6 +24,7 @@ def create_celery(settings: Settings) -> Celery:
     app = Celery("knowledgehub", broker=url)
     app.conf.update(
         task_ignore_result=True,
+        task_routes={OCR: {"queue": "ocr"}},
         task_serializer="json",
         accept_content=["json"],
         task_acks_late=True,

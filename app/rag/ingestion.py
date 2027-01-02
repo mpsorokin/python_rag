@@ -34,6 +34,7 @@ from app.rag.errors import IngestionError
 from app.rag.loaders.base import Block, DocumentFormat
 from app.rag.loaders.registry import LOADERS
 from app.rag.normalization import normalize_blocks
+from app.rag.tokens import count_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +133,7 @@ class IngestionService:
             data = await self._storage.get(version.storage_key)
             blocks = await asyncio.to_thread(_extract, file_format, data)
             await self._advance(job, JobStatus.CHUNKING, 30)
-            chunks = await asyncio.to_thread(_split, version, blocks)
+            chunks = await asyncio.to_thread(_split, version, blocks, file_format)
             await self._store_chunks(job, chunks)
             count = len(chunks)
 
@@ -283,7 +284,17 @@ def _extract(file_format: DocumentFormat, data: bytes) -> list[Block]:
     return blocks
 
 
-def _split(version: DocumentVersion, blocks: list[Block]) -> list[Chunk]:
+def _split(
+    version: DocumentVersion, blocks: list[Block], file_format: DocumentFormat | None = None
+) -> list[Chunk]:
+    if file_format == DocumentFormat.CSV:
+        rows = []
+        for block in blocks:
+            tokens = count_tokens(block.text)
+            if tokens > version.chunk_size:
+                raise IngestionError("row_too_large", "Increase chunk_size to fit the CSV row")
+            rows.append(Chunk(block.text, tokens, section_title=block.section_path[0]))
+        return rows
     chunker = create_chunker(version.chunk_strategy, version.chunk_size, version.chunk_overlap)
     chunks: list[Chunk] = []
     for chunk in chunker.split(blocks):

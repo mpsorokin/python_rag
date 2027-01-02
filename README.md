@@ -8,7 +8,7 @@ By default the backend accepts a substantive answer only if it cites at least on
 
 The API authenticates users and checks workspace membership in PostgreSQL. Uploaded files go to S3. Celery workers parse and embed them, then publish each finished version in one transaction. Searches combine pgvector and PostgreSQL full-text results by rank. An optional reranker reorders candidates before generation. Redis carries jobs, caches and rate limits.
 
-[Component, ER and sequence diagrams](docs/architecture.md) · [Decision records](docs/adr/README.md) · [Security](docs/security.md) · [Evaluation](docs/evaluation-report.md) · [Costs](docs/cost.md) · [Защита и 45 вопросов](docs/defense.md)
+[Component, ER and sequence diagrams](docs/architecture.md) · [Decision records](docs/adr/README.md) · [Security](docs/security.md) · [Evaluation](docs/evaluation-report.md) · [Costs](docs/cost.md) · [Search Lab, OCR, MCP and monitoring](docs/search-lab.md) · [Защита и 45 вопросов](docs/defense.md)
 
 ## Getting started
 
@@ -108,7 +108,7 @@ curl -H "Authorization: Bearer <access_token>" -F file=@guide.pdf \
 
 The API commits the file reference and job, returns `202` and sends the job ID to Celery. A worker extracts the text, splits it into chunks and embeds them. Use `GET /documents/{document_id}/status` to follow the progress and `GET /documents/{document_id}/chunks` to see the published version.
 
-- Supported formats are TXT, Markdown, PDF with a text layer, DOCX and HTML, up to 25 MB. The content must match the extension, otherwise the response is `415`. For older text files, the CP1251, KOI8-R and CP866 encodings are detected.
+- Upload TXT, Markdown, PDF, DOCX, HTML, CSV, PNG or JPEG up to 25 MB. For scanned PDFs add `?ocr=true`. Images and scans use a separate OCR worker. For CSV, each row carries its column headers. Text files support CP1251, KOI8-R and CP866. See [formats and URL imports](docs/search-lab.md#more-document-formats).
 - Uploading the same file to a workspace again returns `409` and the `document_id` of the existing document.
 - If processing fails, the `failed` status includes a code and a reason, for example `no_text_layer` for a scan without OCR.
 - `member` and above can upload documents, `admin` and `owner` can delete and reindex them, and all members can view them.
@@ -134,6 +134,10 @@ Beat requests a scan every 10 seconds. The scanner resends jobs with expired lea
 Keep one scheduler running. Inspect processing with `docker compose logs -f worker beat`. After a worker interruption, start it with `docker compose start worker` and poll the existing job. An hourly cleanup removes obsolete chunks and unreferenced upload objects older than one day. Use a dedicated S3 bucket for each deployment.
 
 ## Search
+
+Open [Search Lab](http://localhost:8000/search-lab/) on the API host, paste a login access token and pick a workspace. The page keeps the token in memory. Compare two runs of a query, expand chunks and check their positions in both lists. Scores have different scales across search methods. Times include cache effects. Each comparison uses two search requests and may incur provider charges.
+
+All members can adjust Top K. An owner can also override the search stages for one `/retrieve` request with `"options":{"search_mode":"keyword","query_rewriting_enabled":false,"reranking_enabled":false}`. Omitted options inherit the workspace settings. This leaves saved settings, `/search` and `/ask` unchanged.
 
 Any workspace member can send a query to `POST /workspaces/{workspace_id}/search`. The response contains `items` from best to worst, with a one-based rank, score, document and chunk IDs, filename, content and source metadata.
 
@@ -275,7 +279,9 @@ The [540-search rerun](benchmarks/2027-01-02/104635-keyword-aaaa06c2.md) reprodu
 
 The [load tests](docs/benchmarks/performance.md) also missed two targets. Hybrid p95 reached **846–915 ms** on 100,000 chunks with precomputed query vectors (target 500 ms). In a separate 12-question live keyword run with reranking, first-token p95 was **4.02 s** (target 3 s). The 20-user concurrency test used a stub.
 
-The medium keyword run cost **$0.158 per 1,000 questions** excluding judging. See the [A–D cost forecast](docs/cost.md) for a fixed-token scenario. Live A–D prices and quality require a real embedding key. Provider outages, quota limits and document language can affect results. Scanned PDFs require OCR before upload.
+The medium keyword run cost **$0.158 per 1,000 questions** excluding judging. See the [A–D cost forecast](docs/cost.md) for a fixed-token scenario. Live A–D prices and quality require a real embedding key. Provider outages, quota limits and document language can affect results.
+
+On a separate 25-question [mini experiment](docs/search-lab.md#paired-keyword-experiment), bilingual multi-query improved keyword Recall@5 from 0.72 to 1.00. It remains opt-in.
 
 ### Run an experiment
 
@@ -364,13 +370,13 @@ uv sync
 docker compose up -d --wait postgres redis s3
 uv run alembic upgrade head
 uv run python -m scripts.init_storage
-docker compose up -d --build --wait worker beat
+docker compose up -d --build --wait worker ocr beat
 uv run uvicorn app.main:create_app --factory --reload
 ```
 
 Rebuild the worker after changing ingestion code. For local debugging on Windows, stop the Compose worker and run `uv run celery -A app.workers.celery_app:app worker --pool=solo -l INFO`. The normal prefork worker runs in Docker.
 
-Run the checks locally before pushing. CI runs only linting, type checks and the security scan. Tests, migration checks, coverage thresholds and the [production rehearsal](docs/deployment.md#offline-rehearsal) are local checks.
+Run the checks locally before pushing. CI runs linting, type checks, the security scan and a [keyword regression replay](docs/search-lab.md#paired-keyword-experiment). Full tests, migration checks, coverage thresholds and the [production rehearsal](docs/deployment.md#offline-rehearsal) are local checks.
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy

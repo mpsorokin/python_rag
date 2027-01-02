@@ -31,6 +31,26 @@ def load_pdf(data: bytes) -> list[Block]:
     ]
 
 
+def load_ocr(data: bytes) -> list[Block]:
+    """Run only on the OCR queue. Bound raster size before asking MuPDF to render."""
+    blocks = []
+    try:
+        with _MUPDF_LOCK, pymupdf.open(stream=data) as document:
+            if document.needs_pass:
+                raise IngestionError("encrypted_document", "The PDF is password-protected")
+            if len(document) > 100:
+                raise IngestionError("ocr_limit", "OCR supports at most 100 pages")
+            for number, page in enumerate(document, 1):
+                rect = page.rect
+                if max(rect.width, rect.height) > 5000 or rect.get_area() > 2_500_000:
+                    raise IngestionError("ocr_limit", "Reduce the scan resolution")
+                layer = page.get_textpage_ocr(language="eng+rus", dpi=180, full=True)
+                blocks.append(Block(page.get_text(textpage=layer, sort=True), page=number))
+    except (RuntimeError, ValueError, OSError) as exc:
+        raise IngestionError("ocr_failed", "Check the scan and OCR language files") from exc
+    return blocks
+
+
 def _margin_key(text: str) -> str:
     return re.sub(r"\d+", "#", " ".join(text.split()))
 

@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from http import HTTPStatus
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -9,6 +10,7 @@ from app.api.docs import STREAM, errors
 from app.api.limits import ask_slot
 from app.api.pagination import Page, PageParams, paginate
 from app.api.streaming import EventStream
+from app.core.exceptions import AppError
 from app.db.session import Session
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.conversations.models import Conversation, Feedback
@@ -25,11 +27,13 @@ from app.modules.conversations.schemas import (
     MessageResponse,
     Rating,
     Rename,
+    Review,
 )
 from app.modules.conversations.service import Service
 from app.modules.search.schemas import AskRequest
 from app.modules.workspaces.dependencies import ViewerContext
 from app.modules.workspaces.errors import WorkspaceNotFoundError
+from app.rag.citations import check_citations
 
 router = APIRouter(tags=["Conversations"])
 
@@ -167,6 +171,30 @@ async def regenerate(answer: OwnedAnswer, service: Service) -> ChatAnswer:
     """
     turn = await service.start(*answer)
     return await turn.run()
+
+
+@router.post("/messages/{message_id}/review", responses=errors(400, ChatNotFoundError))
+async def review(answer: OwnedAnswer, body: Review, session: Session) -> Review:
+    """Автор чата подтверждает ответ (`{}`) или исправляет его для следующих вопросов.
+    Исходный ответ и снимки цитат сохраняются.
+
+    Пример — `{"correction":"Срок действия — 15 минут [1]."}`
+    """
+    chat, message = answer
+    if message.status not in {"answered", "incomplete", "insufficient_context"}:
+        raise AppError("Only completed answers can be reviewed")
+    if body.correction is not None:
+        await session.refresh(message, ["sources"])
+        checked = check_citations(body.correction, {s.source_id for s in message.sources})
+        if not body.correction.strip() or checked.invalid:
+            raise AppError("Use a nonempty correction and only existing source IDs")
+    await session.refresh(chat.conversation, with_for_update=True)
+    message.reviewed_content = body.correction
+    message.reviewed_at = datetime.now(UTC)
+    chat.conversation.summary = chat.conversation.summary_message_id = None
+    chat.conversation.summary_revision += 1
+    await session.commit()
+    return body
 
 
 @router.post("/messages/{message_id}/feedback", responses=errors(ChatNotFoundError))

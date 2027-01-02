@@ -1,12 +1,13 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.pagination import Page, Pagination, paginate
-from app.modules.auth.repository import user_by_email
+from app.db.rls import identity
+from app.modules.auth.models import User
 from app.modules.workspaces import repository
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.errors import (
@@ -30,10 +31,15 @@ async def create_workspace(
     session: AsyncSession, user_id: UUID, body: WorkspaceCreate, embedding_model: str
 ) -> WorkspaceResponse:
     workspace = Workspace(
+        id=uuid4(),
         name=body.name,
         settings=body.settings.model_dump(mode="json"),
         embedding_model=embedding_model,
     )
+    if identity.get():
+        await session.execute(
+            text("SELECT set_config('kh.new_workspace', :id, true)"), {"id": str(workspace.id)}
+        )
     session.add(workspace)
     await session.flush()
     session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user_id, role=Role.OWNER))
@@ -93,14 +99,14 @@ async def add_member(
 ) -> MemberResponse:
     if body.role == Role.OWNER and ctx.role != Role.OWNER:
         raise ForbiddenError
-    user = await user_by_email(session, body.email)
-    if user is None:
+    user_id = await session.scalar(select(User.id).where(User.email == body.email))
+    if user_id is None:
         raise MemberNotFoundError("The user is not registered")
-    if await session.get(WorkspaceMember, (ctx.workspace_id, user.id)) is not None:
+    if await session.get(WorkspaceMember, (ctx.workspace_id, user_id)) is not None:
         raise AlreadyMemberError("The user is already a member of the workspace")
-    session.add(WorkspaceMember(workspace_id=ctx.workspace_id, user_id=user.id, role=body.role))
+    session.add(WorkspaceMember(workspace_id=ctx.workspace_id, user_id=user_id, role=body.role))
     await session.commit()
-    return MemberResponse(user_id=user.id, email=user.email, role=body.role)
+    return MemberResponse(user_id=user_id, email=body.email, role=body.role)
 
 
 async def change_member(

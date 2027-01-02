@@ -50,6 +50,14 @@ class SourceSnapshot(BaseModel):
     excerpt: str
 
 
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    correction: str | None = Field(
+        default=None, min_length=1, max_length=8000, pattern=r"^[^\x00]+$"
+    )
+
+
 class MessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -58,6 +66,8 @@ class MessageResponse(BaseModel):
     variant: int
     role: Literal["user", "assistant"]
     content: str
+    reviewed_content: str | None
+    reviewed_at: datetime | None
     status: str
     sources: list[SourceSnapshot]
     usage: AnswerUsage | None

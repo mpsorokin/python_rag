@@ -5,6 +5,7 @@ x-demo: &demo
     ENVIRONMENT: development
     EMBEDDING_PROVIDER: fake
     LLM_ANSWER_MODEL: fake
+    LLM_COMPLEX_MODEL: ""
     LLM_UTILITY_MODEL: fake
     LLM_FALLBACK_MODELS: ""
     LLM_BUDGET_MODEL: ""
@@ -21,6 +22,7 @@ services:
     ports: !reset []
   init: *demo
   worker: *demo
+  ocr: *demo
   beat: *demo
   api:
     <<: *demo

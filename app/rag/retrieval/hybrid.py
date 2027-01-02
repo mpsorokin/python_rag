@@ -45,6 +45,23 @@ def fuse(vector: Found, keyword: Found, limit: int) -> Found:
     return Found(hits, versions, vector.exact_fallback, vector.embedding_seconds)
 
 
+def merge_queries(results: list[Found], limit: int) -> Found:
+    versions = {}
+    for result in reversed(results):
+        versions.update(result.versions)
+    rankings = [
+        [h.chunk_id for h in r.hits if r.versions[h.document_id] == versions[h.document_id]]
+        for r in results
+    ]
+    hits = {h.chunk_id: h for r in reversed(results) for h in r.hits}
+    ordered = []
+    for rank, (key, score) in enumerate(reciprocal_rank_fusion(rankings)[:limit], 1):
+        hit = hits[key]
+        ranks = hit.ranks.model_copy(update={"fused": rank})
+        ordered.append(hit.model_copy(update={"score": score, "rank": rank, "ranks": ranks}))
+    return Found(ordered, versions)
+
+
 class HybridRetriever(Retriever):
     """Each search opens its own session, because one session cannot run two queries at once."""
 

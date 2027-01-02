@@ -132,6 +132,10 @@ class Evaluation:
         self._sessions = sessions
         self._http = http
 
+    @property
+    def context(self) -> WorkspaceContext:
+        return self._ctx
+
     async def prepare(self, corpus: dict[str, bytes]) -> None:
         embeddings = create_embeddings(self._settings, self._http, self._sessions)
         workspace = Workspace(

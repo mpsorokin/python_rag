@@ -15,6 +15,7 @@ x-app: &app
     # Keys without a value come from the shell or the env file.
     # Unset ones keep the defaults of app/core/config.py.
     ENVIRONMENT:
+    REQUEST_RLS: "true"
     LOG_LEVEL:
     GIT_COMMIT:
     JWT_SECRET: ${JWT_SECRET:?}
@@ -57,6 +58,7 @@ x-app: &app
     MINIMAX_OPENAI_BASE_URL:
     OPENAI_BASE_URL:
     LLM_ANSWER_MODEL:
+    LLM_COMPLEX_MODEL:
     LLM_ANSWER_EFFORT:
     LLM_FALLBACK_MODELS:
     LLM_TIMEOUT_SECONDS:
@@ -118,7 +120,7 @@ services:
 
   init:
     <<: *app
-    command: ["sh", "-c", "alembic upgrade head && python -m scripts.init_storage"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m scripts.init_rls && python -m scripts.init_storage"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -134,6 +136,12 @@ services:
       init:
         condition: service_completed_successfully
 
+  ocr:
+    <<: *app
+    command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-Q", "ocr", "-c", "1", "-l", "INFO"]
+    depends_on: *app-dependencies
+    mem_limit: 2g
+
   beat:
     <<: *app
     command: ["celery", "-A", "app.workers.celery_app:app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat"]
@@ -143,7 +151,7 @@ services:
     <<: *app
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
-    depends_on: [worker, beat]  # They wait for the data services and migrations.
+    depends_on: [worker, ocr, beat]  # They wait for the data services and migrations.
     healthcheck:
       <<: *healthcheck
       test:

@@ -1,11 +1,13 @@
 from http import HTTPStatus
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
 
 from app.core.security import decode_access_token
+from app.db import rls
 from app.db.session import Session
 from app.modules.auth.models import User
 from app.modules.auth.repository import user_for_session
@@ -34,6 +36,13 @@ async def current_user(
             if user is not None:
                 state = request.app.state
                 await state.limiter.check(Rule("user", user.id, state.settings.rate_limit.user))
+                if state.settings.request_rls:
+                    workspace = request.path_params.get("workspace_id")
+                    try:
+                        scope = str(UUID(str(workspace))) if workspace else ""
+                    except ValueError:
+                        raise HTTPException(422, detail="Invalid workspace ID") from None
+                    await rls.authenticate(session, user.id, scope)
                 return user
     raise HTTPException(
         HTTPStatus.UNAUTHORIZED,

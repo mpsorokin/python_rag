@@ -52,6 +52,6 @@ class UnsupportedFileTypeError(AppError):
 
     def __init__(self) -> None:
         super().__init__(
-            "Supported formats are TXT, Markdown, PDF, DOCX and HTML. The file content must "
+            "Supported formats are TXT, Markdown, PDF, DOCX, HTML, CSV, PNG and JPEG. Content must "
             "match the extension"
         )

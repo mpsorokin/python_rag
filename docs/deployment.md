@@ -29,7 +29,9 @@ curl -fsS http://127.0.0.1:8000/health/ready
 prod ps -a
 ```
 
-Expect HTTP 200 and `ok` for PostgreSQL, Redis and S3. Readiness does not call a model. The one-shot `init` runs Alembic and creates the bucket before the API, worker and single Beat scheduler start. Its expected exit status is zero. Inspect failures with `prod logs init api worker`. Set `IMAGE_TAG` and `GIT_COMMIT` to identify a release. Record the image versions and CPU architecture alongside each physical backup.
+Expect HTTP 200 and `ok` for PostgreSQL, Redis and S3. Readiness does not call a model. The one-shot `init` runs Alembic, provisions the [request role](security.md#web-imports-and-workspace-policies) and creates the bucket before the API, two workers and single Beat scheduler start. Its expected exit status is zero. Inspect failures with `prod logs init api worker ocr`. Set `IMAGE_TAG` and `GIT_COMMIT` to identify a release. Record the image versions and CPU architecture alongside each physical backup.
+
+The OCR worker consumes the `ocr` queue with concurrency one and a 2 GiB memory limit. Keep both workers running for upload, reindex and job recovery. The [optional monitoring stack](search-lab.md#monitoring) adds Prometheus, Jaeger and a provisioned Grafana dashboard.
 
 Use a TLS reverse proxy, disable response buffering for SSE, set the proxy timeout above the generation deadline and restrict `FORWARDED_ALLOW_IPS` to the proxy addresses. Keep `/metrics` private and configure a separate `METRICS_TOKEN` if needed.
 

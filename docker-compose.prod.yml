@@ -22,6 +22,7 @@ x-app: &app
     # Keys without a value come from the shell or the env file.
     # Unset ones keep the defaults of app/core/config.py.
     ENVIRONMENT: production
+    REQUEST_RLS: "true"
     LOG_LEVEL:
     GIT_COMMIT:
     JWT_SECRET: ${PROD_JWT_SECRET:?}
@@ -64,6 +65,7 @@ x-app: &app
     MINIMAX_OPENAI_BASE_URL:
     OPENAI_BASE_URL:
     LLM_ANSWER_MODEL:
+    LLM_COMPLEX_MODEL:
     LLM_ANSWER_EFFORT:
     LLM_FALLBACK_MODELS:
     LLM_TIMEOUT_SECONDS:
@@ -136,7 +138,7 @@ services:
   init:
     <<: *app
     restart: "no"
-    command: ["sh", "-ec", "alembic upgrade head && python -m scripts.init_storage"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m scripts.init_rls && python -m scripts.init_storage"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -149,6 +151,13 @@ services:
     cpus: 2.0
     mem_limit: 2g
     command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-l", "INFO", "-c", "2"]
+    depends_on: *app-dependencies
+
+  ocr:
+    <<: *app
+    stop_grace_period: 16m
+    mem_limit: 2g
+    command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-Q", "ocr", "-c", "1", "-l", "INFO"]
     depends_on: *app-dependencies
 
   beat:
@@ -166,6 +175,8 @@ services:
     depends_on:
       <<: *app-dependencies
       worker:
+        condition: service_started
+      ocr:
         condition: service_started
       beat:
         condition: service_started

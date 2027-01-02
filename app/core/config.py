@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     postgres_user: str
     postgres_password: SecretStr
     postgres_db: str
+    request_rls: bool = False
 
     redis_host: str = "127.0.0.1"
     redis_port: int = 6379
@@ -92,6 +93,7 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     # Model IDs refer to app/providers/llm/models.toml.
     llm_answer_model: str = DEFAULT_LLM_MODEL
+    llm_complex_model: str = ""
     llm_answer_effort: Effort = "medium"
     llm_fallback_models: str = ""
     llm_timeout_seconds: float = Field(default=60, gt=0)
@@ -116,6 +118,7 @@ class Settings(BaseSettings):
     llm_budget_model: str = ""
     # Without a token /metrics does not exist.
     metrics_token: SecretStr = SecretStr("")
+    otlp_traces_endpoint: str = ""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
 

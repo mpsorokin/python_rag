@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Search Lab · KnowledgeHub</title>
+  <link rel="stylesheet" href="lab.css">
+  <script defer src="lab.js"></script>
+</head>
+<body>
+<header><nav><strong><span>◫</span> KnowledgeHub</strong><a href="../docs">API ↗</a></nav></header>
+<main>
+  <h1>Search Lab</h1>
+  <p>Сравните, как два способа поиска ранжируют одни и те же фрагменты.</p>
+  <form id="connect">
+    <label>Токен доступа<input id="token" type="password" placeholder="access_token из /auth/login" autocomplete="off" required></label>
+    <button>Подключиться</button>
+  </form>
+  <form id="compare">
+    <div class="row">
+      <label>Пространство<select id="workspace" required><option value="">Подключитесь к API</option></select></label>
+      <label>Имя файла<input id="filename" placeholder="Все файлы" maxlength="255"></label>
+      <button id="clear" type="button" hidden>Отключиться</button>
+    </div>
+    <div class="pair" id="variants"></div>
+    <div class="row">
+      <label>Поисковый запрос<input id="query" placeholder="Сколько действует JWT?" required maxlength="32768"></label>
+      <button id="run" disabled>Сравнить →</button>
+    </div>
+    <small id="hint">Настройки действуют один раз. Два запроса могут вызвать платные модели.</small>
+  </form>
+  <p id="status" role="status"></p>
+  <div class="pair" id="results"></div>
+</main>
+<template id="variant">
+  <fieldset>
+    <legend></legend>
+    <div class="row">
+      <label>Метод<select name="mode"><option value="vector">Vector</option><option value="keyword">Keyword</option><option value="hybrid">Hybrid</option></select></label>
+      <label>Top K<input type="number" min="1" max="100" name="k" value="5" required></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" name="rerank"> Reranking</label>
+      <label><input type="checkbox" name="rewrite"> Rewriting</label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" name="multi"> Multi-query · Keyword</label>
+      <label><input type="checkbox" name="graph"> Граф связей</label>
+    </div>
+  </fieldset>
+</template>
+</body>
+</html>

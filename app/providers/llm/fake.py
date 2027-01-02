@@ -46,6 +46,14 @@ class FakeLLMProvider(ModelAdapter):
             question = _PRONOUN.sub(lambda _: replacement, question, count=1)
         if not match and prompt.startswith(("<summary>", "<user>", "<assistant>")):
             text = re.sub(r"</?(?:user|assistant|summary)>", "", prompt)[:500]
+        elif options.json_object and messages[0].content.startswith("Plan a bilingual"):
+            text = json.dumps(
+                {
+                    "alternatives": [question, question.lower()],
+                    "parts": [question],
+                    "hypothesis": question[:2000],
+                }
+            )
         elif options.json_object and messages[0].content.startswith("Evaluate a RAG answer."):
             # Exercise the judge contract offline. Only support verbatim extracts.
             payload = json.loads(prompt)

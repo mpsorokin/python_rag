@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import pymupdf
 
 from scripts.snapshot import snapshot
 
@@ -24,6 +25,31 @@ def wait_job(api: httpx.Client, doc: str, expected: str) -> None:
             return
         time.sleep(0.2)
     raise AssertionError(status)
+
+
+def check_ocr(api: httpx.Client, path: str) -> None:
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=400, height=120)
+        page.insert_text((32, 66), "ATLAS 4290", fontsize=32)
+        png = page.get_pixmap().tobytes("png")
+    with pymupdf.open() as scan:
+        page = scan.new_page(width=400, height=120)
+        page.insert_image(page.rect, stream=png)
+        scanned_pdf = scan.tobytes()
+    for name, data, option in (("scan.png", png, ""), ("scan.pdf", scanned_pdf, "?ocr=true")):
+        response = api.post(f"{path}/documents{option}", files={"file": (name, data)})
+        doc = response.raise_for_status().json()["id"]
+        wait_job(api, doc, "ready")
+        query = {
+            "query": "ATLAS",
+            "filters": {"filename": name},
+            "options": {"search_mode": "keyword", "reranking_enabled": False},
+        }
+        hits = api.post(f"{path}/retrieve", json=query).raise_for_status().json()["items"]
+        assert hits[0]["document_id"] == doc and "4290" in hits[0]["content"]
+        if name == "scan.png":
+            assert api.get(f"/documents/{doc}/image").raise_for_status().content == png
+    print("Verified OCR queue, PNG and scanned PDF retrieval", flush=True)
 
 
 def run(compose: list[str], *args: str) -> None:
@@ -76,6 +102,7 @@ def exercise(source: list[str], target: list[str], archive: Path) -> None:
         assert "15 minutes" in chunks[0]["content"]
         assert chunks[0]["id"] != history[-1]["sources"][0]["chunk_id"]
         print("Verified restored chat, worker publication and S3 reindex", flush=True)
+        check_ocr(api, path)
 
 
 def main() -> None:

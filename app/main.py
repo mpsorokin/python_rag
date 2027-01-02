@@ -2,11 +2,13 @@
 
 import secrets
 from collections.abc import AsyncIterator
-from contextlib import aclosing, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from functools import partial
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api import health, metrics
@@ -17,6 +19,8 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.security import hash_password
+from app.core.tracing import exporter
+from app.db import rls
 from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
 from app.modules.conversations.router import router as conversation_router
@@ -36,7 +40,7 @@ from app.rag.embeddings import create_embeddings
 from app.rag.generation import LLMService
 from app.rag.reranking import LLMReranker
 from app.rag.rewriting import LLMQueryRewriter
-from app.workers.broker import EVALUATE, create_celery, send_job
+from app.workers.broker import EVALUATE, OCR, create_celery, send_job
 
 
 @asynccontextmanager
@@ -45,6 +49,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     app.state.dummy_password_hash = await hash_password(secrets.token_urlsafe(32))
     engine = create_engine(settings)
+    if settings.request_rls:
+        rls.install(engine)
     app.state.session_factory = create_session_factory(engine)
     redis = create_redis(settings)
     broker = create_celery(settings)
@@ -57,6 +63,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     try:
         async with (
+            AsyncExitStack() as optional,
+            exporter(settings.otlp_traces_endpoint) as tracer,
             create_s3_client(settings) as s3,
             httpx.AsyncClient(timeout=settings.embedding_timeout_seconds) as client,
             aclosing(create_llm(settings, throttle)) as llm,
@@ -65,6 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             utility(settings.rerank_timeout_seconds) as reranking,
         ):
             app.state.storage = S3FileStorage(s3, settings.s3_bucket)
+            app.state.tracer = tracer
             app.state.cache = RedisCache(
                 redis,
                 lock_seconds=6 * settings.embedding_timeout_seconds
@@ -76,12 +85,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 settings, client, app.state.session_factory, query_cache=app.state.cache
             )
             app.state.dispatch = partial(send_job, broker)
+            app.state.dispatch_ocr = partial(send_job, broker, task=OCR)
             app.state.dispatch_evaluation = partial(send_job, broker, task=EVALUATE)
 
             record = usage_recorder(app.state.session_factory, settings)
             budget = Budget(app.state.session_factory, settings)
             effort = settings.llm_utility_effort
             app.state.llm = LLMService(llm, record, budget, economy)
+            app.state.complex_llm = None
+            if settings.llm_complex_model:
+                complex_settings = settings.model_copy(
+                    update={
+                        "llm_answer_model": settings.llm_complex_model,
+                        "llm_fallback_models": "",
+                    }
+                )
+                routed = await optional.enter_async_context(
+                    aclosing(create_llm(complex_settings, throttle))
+                )
+                app.state.complex_llm = LLMService(routed, record, budget, economy)
             app.state.summarizer = LLMService(summary, record, budget)
             app.state.rewriter = LLMQueryRewriter(LLMService(rewriting, record, budget), effort)
             app.state.reranker = LLMReranker(LLMService(reranking, record, budget), effort)
@@ -125,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(metrics.router)
+    app.mount("/search-lab", StaticFiles(directory=Path(__file__).parent / "lab", html=True))
     for router in (
         auth_router,
         workspace_router,

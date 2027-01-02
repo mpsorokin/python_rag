@@ -3,11 +3,13 @@
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import Effort
 from app.providers.llm.base import GenerationOptions, Message
+from app.providers.llm.errors import LLMInvalidJSONError
 from app.rag.context import escape_tags
+from app.rag.expansion import Plan, messages
 from app.rag.generation import LLMService
 from app.rag.identifiers import find_identifiers
 from app.rag.prompts import load_prompt
@@ -17,6 +19,8 @@ CONTEXTUAL_PROMPT = "contextual-v1"
 
 
 class QueryTransformer(Protocol):
+    async def expand(self, workspace_id: UUID, question: str) -> list[str]: ...
+
     async def transform(self, workspace_id: UUID, question: str, history: str = "") -> str: ...
 
 
@@ -31,6 +35,19 @@ class LLMQueryRewriter(QueryTransformer):
         self._options = GenerationOptions(
             effort=effort, answer_tokens=500, reasoning_tokens=1_000, json_object=True
         )
+
+    async def expand(self, workspace_id: UUID, question: str) -> list[str]:
+        result = await self._llm.generate(
+            workspace_id,
+            "rewrite",
+            messages(question),
+            GenerationOptions(self._options.effort, 512, 2048, json_object=True),
+            prompt_version="multi-v1",
+        )
+        try:
+            return Plan.model_validate_json(result.text).alternatives
+        except ValidationError as exc:
+            raise LLMInvalidJSONError from exc
 
     async def transform(self, workspace_id: UUID, question: str, history: str = "") -> str:
         system, version = self._prompt.text, self._prompt.version

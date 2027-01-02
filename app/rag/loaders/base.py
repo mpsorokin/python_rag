@@ -9,6 +9,14 @@ class DocumentFormat(StrEnum):
     PDF = "pdf"
     DOCX = "docx"
     HTML = "html"
+    CSV = "csv"
+    PDF_OCR = "pdf_ocr"
+    PNG = "png"
+    JPEG = "jpeg"
+
+    @property
+    def requires_ocr(self) -> bool:
+        return self in (self.PDF_OCR, self.PNG, self.JPEG)
 
 
 # Whitespace is significant in "pre" blocks: code, tables and nested lists.

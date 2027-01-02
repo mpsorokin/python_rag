@@ -22,7 +22,7 @@ Stage chunks outside the search path. [Publication](../../app/rag/ingestion.py) 
 
 ### D5. Resolve permissions before reading data
 
-[Dependencies](../../app/modules/workspaces/dependencies.py) construct a workspace context from authenticated membership. Out-of-scope resources return 404 to avoid confirming existence. Authenticated members with insufficient privileges receive 403. Repositories scope reads explicitly. PostgreSQL row-level security remains a possible second layer. [Isolation tests](../../tests/integration/test_isolation.py) cover SQL, prompts and caches.
+[Dependencies](../../app/modules/workspaces/dependencies.py) construct a workspace context from authenticated membership. Out-of-scope resources return 404 to avoid confirming existence. Authenticated members with insufficient privileges receive 403. Repositories scope reads explicitly. Compose adds [PostgreSQL row-level security](../security.md#web-imports-and-workspace-policies) for authenticated transactions. [Isolation tests](../../tests/integration/test_isolation.py) cover SQL, prompts and caches.
 
 ### D6. Keep ingestion independent of delivery
 

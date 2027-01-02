@@ -37,6 +37,23 @@ class SearchRequest(BaseModel):
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
+class RetrievalOptions(BaseModel):
+    """Overrides for one diagnostic run. Missing fields inherit workspace defaults."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    search_mode: SearchMode | None = None
+    reranking_enabled: bool | None = None
+    query_rewriting_enabled: bool | None = None
+    multi_query_enabled: bool | None = None
+    adaptive_retrieval: bool | None = None
+    graph_retrieval: bool | None = None
+    agentic_retrieval: bool | None = None
+
+
+class RetrievalRequest(SearchRequest):
+    options: RetrievalOptions | None = None
+
+
 class StageRanks(BaseModel):
     """Position of the chunk after each stage. Empty if the stage did not return it."""
 
@@ -58,13 +75,13 @@ class SearchHit(BaseModel):
     metadata: dict[str, Any]
     score: float = Field(
         description="Оценка этапа поиска: cosine similarity (vector), ts_rank (keyword) "
-        "или RRF (hybrid). Значения разных режимов несравнимы, reranking их не меняет"
+        "или RRF (hybrid, multi-query, graph). Шкалы разные, reranking оценку не меняет"
     )
     rank: int
     ranks: StageRanks = Field(default_factory=StageRanks)
 
 
-OptionalStage = Literal["rewriting", "reranking"]
+OptionalStage = Literal["rewriting", "reranking", "multi_query"]
 Degraded = Annotated[
     list[OptionalStage], Field(description="Этапы, пропущенные из-за сбоя или задержки модели")
 ]
@@ -83,7 +100,17 @@ class StageTimings(BaseModel):
     total: float
 
 
+class GraphEdge(BaseModel):
+    source: str
+    relation: Literal["co_occurs"] = "co_occurs"
+    target: str
+    chunk_id: UUID
+
+
 class RetrievalResponse(SearchResponse):
+    graph: list[GraphEdge] = Field(default_factory=list)
+    strategy_steps: list[str] = Field(default_factory=list)
+    additional_queries: list[str] = Field(default_factory=list)
     search_mode: SearchMode
     rewritten_query: str | None = Field(description="Запрос, по которому шёл поиск, если изменён")
     embedding_model: str

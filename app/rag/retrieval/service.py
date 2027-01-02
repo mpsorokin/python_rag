@@ -9,14 +9,16 @@ from time import perf_counter
 from typing import Annotated
 
 from fastapi import Depends, Request
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.tracing import span
 from app.db.session import Session
 from app.modules.search.schemas import (
     OptionalStage,
+    RetrievalRequest,
     RetrievalResponse,
     SearchHit,
     SearchRequest,
@@ -25,22 +27,27 @@ from app.modules.search.schemas import (
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.errors import WorkspaceNotFoundError
 from app.modules.workspaces.models import Workspace
-from app.modules.workspaces.schemas import WorkspaceSettings
+from app.modules.workspaces.schemas import SearchMode, WorkspaceSettings
 from app.providers.cache import keys
 from app.providers.cache.base import Cache, RequestCache, read_through
 from app.providers.llm.errors import LLMError
 from app.rag.embeddings import Embeddings, EmbeddingService
 from app.rag.reranking import MAX_CANDIDATES, RERANK_PROMPT, Reranker, reorder
 from app.rag.retrieval.base import Retriever
-from app.rag.retrieval.hybrid import HybridRetriever
+from app.rag.retrieval.explore import edges, explore, probe
+from app.rag.retrieval.hybrid import HybridRetriever, merge_queries
 from app.rag.retrieval.keyword import KeywordRetriever
 from app.rag.retrieval.vector import VectorRetriever
 from app.rag.rewriting import CONTEXTUAL_PROMPT, REWRITE_PROMPT, QueryTransformer
+from app.rag.strategy import adaptive_k
 
 logger = logging.getLogger(__name__)
 
 
 class _Result(BaseModel):
+    strategy_steps: list[str] = Field(default_factory=list)
+    mode: SearchMode | None = None
+    additional_queries: list[str] = Field(default_factory=list)
     hits: list[SearchHit]
     exact_fallback: bool
     rewritten_query: str | None
@@ -106,15 +113,25 @@ class RetrievalService:
             raise WorkspaceNotFoundError
         model, version, revision = row
         settings = await self._load_settings(ctx, revision)
+        if isinstance(body, RetrievalRequest) and body.options:
+            settings = settings.model_copy(update=body.options.model_dump(exclude_none=True))
         if settings.search_mode != "keyword":
             self._embeddings.check_model(model)
 
         top_k = body.top_k or settings.retrieval_top_k
+        if settings.adaptive_retrieval and body.top_k is None:
+            top_k = adaptive_k(body.query, top_k, settings.context_top_k)
+            settings = settings.model_copy(update={"retrieval_top_k": top_k})
         options = {
             "top_k": top_k,
             "candidates": settings.retrieval_top_k,
             "filters": body.filters.model_dump(mode="json"),
             "mode": settings.search_mode,
+            "agent": settings.agentic_retrieval,
+            "graph": settings.graph_retrieval,
+            "multi": settings.multi_query_enabled
+            and settings.search_mode == "keyword"
+            and "multi-v1",
             "llm": self._settings.llm_utility_model,
             "rerank": settings.reranking_enabled and RERANK_PROMPT,
             "rewrite": (settings.query_rewriting_enabled or bool(history)) and REWRITE_PROMPT,
@@ -124,19 +141,23 @@ class RetrievalService:
         # Steps that did not run, for example on a cache hit, take no time.
         timings = {"rewriting": 0.0, "embedding": 0.0, "reranking": 0.0}
         before_search = perf_counter()
-        result = await read_through(
-            self._cache,
-            keys.retrieval(ctx.workspace_id, version, model, options, body.query),
-            _ttl,
-            _RESULT,
-            lambda: self._run(ctx, body, settings, top_k, timings, history),
-        )
+        with span("retrieve"):
+            result = await read_through(
+                self._cache,
+                keys.retrieval(ctx.workspace_id, version, model, options, body.query),
+                _ttl,
+                _RESULT,
+                lambda: self._run(ctx, body, settings, top_k, timings, history),
+            )
         end = perf_counter()
         return Retrieved(
             RetrievalResponse(
                 items=result.hits,
+                graph=edges(result.hits) if settings.graph_retrieval else [],
+                strategy_steps=result.strategy_steps,
+                additional_queries=result.additional_queries,
                 degraded=result.degraded,
-                search_mode=settings.search_mode,
+                search_mode=result.mode or settings.search_mode,
                 rewritten_query=result.rewritten_query,
                 embedding_model=model,
                 top_k=top_k,
@@ -176,7 +197,7 @@ class RetrievalService:
         degraded: list[OptionalStage] = []
         rewritten: str | None = None
         if history or settings.query_rewriting_enabled:
-            with _measure(timings, "rewriting"):
+            with _measure(timings, "rewriting"), span("rewriting"):
                 rewritten = await _attempt(
                     "rewriting",
                     self._rewriter.transform(ctx.workspace_id, body.query, history),
@@ -187,17 +208,54 @@ class RetrievalService:
 
         # Merging and reranking need a pool of candidates even if the caller wants a few hits.
         limit = top_k
-        if settings.search_mode == "hybrid" or settings.reranking_enabled:
+        query = rewritten or body.query
+        extra: list[str] = []
+        if settings.search_mode == "keyword" and settings.multi_query_enabled:
+            before = perf_counter()
+            with span("multi_query"):
+                expanded = await _attempt(
+                    "multi_query",
+                    self._rewriter.expand(ctx.workspace_id, query),
+                    self._settings.rewrite_timeout_seconds,
+                )
+            timings["rewriting"] += perf_counter() - before
+            if expanded is None:
+                degraded.append("multi_query")
+            else:
+                extra = [q for q in dict.fromkeys(expanded) if q and q != query]
+        if settings.search_mode == "hybrid" or settings.reranking_enabled or extra:
             limit = max(top_k, settings.retrieval_top_k)
-        found = await self._retrievers[settings.search_mode].search(
-            ctx, rewritten or body.query, body.filters, limit
-        )
+        mode = settings.search_mode
+        steps: list[str] = []
+        found = None
+        if settings.agentic_retrieval and mode == "hybrid":
+            with span("probe"):
+                found = await probe(
+                    self._retrievers["keyword"], ctx, query, body.filters, limit, steps
+                )
+                if found is not None:
+                    mode = "keyword"
+        with span(mode):
+            retriever = self._retrievers[mode]
+            if found is None:
+                steps.append(mode)
+                found = await retriever.search(ctx, query, body.filters, limit)
+            if extra:
+                others = [await retriever.search(ctx, q, body.filters, limit) for q in extra]
+                found = merge_queries([found, *others], limit)
+                steps.append("multi_query")
+            if settings.graph_retrieval:
+                found, neighbors = await explore(
+                    self._retrievers["keyword"], ctx, query, body.filters, limit, found
+                )
+                extra.extend(neighbors)
+                steps.append("graph")
         timings["embedding"] = found.embedding_seconds
 
         hits = found.hits
         if settings.reranking_enabled and len(hits) > 1:
             candidates, rest = hits[:MAX_CANDIDATES], hits[MAX_CANDIDATES:]
-            with _measure(timings, "reranking"):
+            with _measure(timings, "reranking"), span("reranking"):
                 # A follow-up alone may not even name the subject.
                 order = await _attempt(
                     "reranking",
@@ -213,6 +271,9 @@ class RetrievalService:
             else:
                 hits = reorder(candidates, order) + rest
         return _Result(
+            strategy_steps=steps,
+            mode=mode,
+            additional_queries=extra,
             hits=hits[:top_k],
             exact_fallback=found.exact_fallback,
             rewritten_query=rewritten,

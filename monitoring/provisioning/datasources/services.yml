@@ -1,0 +1,13 @@
+apiVersion: 1
+datasources:
+  - name: KnowledgeHub metrics
+    type: prometheus
+    uid: kh-metrics
+    url: http://prometheus:9090
+    isDefault: true
+    access: proxy
+  - name: KnowledgeHub traces
+    type: jaeger
+    uid: kh-traces
+    url: http://jaeger:16686
+    access: proxy

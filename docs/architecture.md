@@ -8,24 +8,31 @@ FastAPI serves interactive requests. Celery runs work that can outlive an HTTP c
 
 ```mermaid
 flowchart LR
-    Client["Client or Swagger UI"] -->|REST or SSE| API["FastAPI"]
+    Client["Search Lab, Swagger UI or MCP bridge"] -->|REST or SSE| API["FastAPI"]
     API -->|auth, search, chat, usage| DB[("PostgreSQL + pgvector")]
     API -->|original files| S3[("S3 / SeaweedFS")]
     API -->|cache and limits| Redis[("Redis DB 1")]
     API -->|job IDs| Broker[("Redis DB 0")]
     Beat["Celery Beat"] -->|periodic tasks| Broker
     Broker --> Worker["Celery worker"]
+    Broker -->|ocr queue| OCR["OCR worker"]
+    OCR -->|English and Russian text| DB
+    OCR -->|read scans| S3
     Worker -->|versions, jobs, evaluation| DB
     Worker -->|read and prune| S3
     Worker -->|progress and limits| Redis
     API -->|queries| Emb["Embedding provider"]
     Worker -->|chunks| Emb
+    OCR -->|chunks| Emb
     API -->|rewrite, rerank, answer| LLM["LLM adapters"]
     Worker -->|summaries and evaluation| LLM
     Monitor["Internal Prometheus"] -->|bearer token| API
+    API -->|OTLP| Jaeger
+    Grafana --> Monitor
+    Grafana --> Jaeger
 ```
 
-[Compose](../docker-compose.yml) runs one Redis server with two logical databases by default. Its one-shot init service applies migrations and creates the bucket. [FastAPI lifespan](../app/main.py) owns long-lived clients. [Celery tasks](../app/workers/celery_app.py) bridge the broker to async services. The API can search previously indexed data during a Redis outage. New jobs need the broker to recover.
+[Compose](../docker-compose.yml) runs one Redis server with two logical databases by default. Its one-shot init service applies migrations, provisions the transaction role for [row-level security](security.md#web-imports-and-workspace-policies) and creates the bucket. [FastAPI lifespan](../app/main.py) owns long-lived clients. [Celery tasks](../app/workers/celery_app.py) bridge the broker to async services. The API can search previously indexed data during a Redis outage. New jobs need the broker to recover. [Monitoring](search-lab.md#monitoring) is an optional Compose overlay.
 
 ## Entity relationships
 

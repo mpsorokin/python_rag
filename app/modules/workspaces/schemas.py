@@ -43,6 +43,11 @@ class WorkspaceSettings(BaseModel):
     search_mode: SearchMode = "hybrid"
     reranking_enabled: bool = True
     query_rewriting_enabled: bool = False
+    multi_query_enabled: bool = False
+    semantic_cache_enabled: bool = False
+    adaptive_retrieval: bool = False
+    agentic_retrieval: bool = False
+    graph_retrieval: bool = False
     citations_required: bool = True
     daily_budget_usd: Usd | None = Field(
         default=None, description="Лимит за сутки UTC. Не может превысить лимит платформы"
@@ -81,6 +86,11 @@ class SettingsPatch(TypedDict, total=False):
     search_mode: SearchMode
     reranking_enabled: bool
     query_rewriting_enabled: bool
+    multi_query_enabled: bool
+    semantic_cache_enabled: bool
+    adaptive_retrieval: bool
+    agentic_retrieval: bool
+    graph_retrieval: bool
     citations_required: bool
     daily_budget_usd: Usd | None
     monthly_budget_usd: Usd | None

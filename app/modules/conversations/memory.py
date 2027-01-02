@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 def _message(row: ChatMessage) -> Message:
-    return Message("user" if row.role == "user" else "assistant", row.content)
+    return Message(
+        "user" if row.role == "user" else "assistant", row.reviewed_content or row.content
+    )
 
 
 async def _cursor(session: AsyncSession, chat: Chat) -> int:

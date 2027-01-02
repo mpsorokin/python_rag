@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.metrics import RAG_REQUESTS, RAG_STAGE_SECONDS, RAG_TTFT_SECONDS
+from app.core.tracing import span
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.search.schemas import (
     AnswerSource,
@@ -29,12 +30,14 @@ from app.modules.workspaces.dependencies import WorkspaceContext
 from app.providers.cache import keys
 from app.providers.cache.base import Cache, RequestCache, read_through
 from app.providers.llm.base import GenerationOptions, LLMResult, Message, StopReason, TokenUsage
+from app.rag import semantic
 from app.rag.citations import TokenBuffer, check_citations, split_refusal
 from app.rag.context import Context, ContextBuilder, Source
 from app.rag.generation import LLM, LLMService
 from app.rag.history import fit_history
 from app.rag.prompts import Prompt, load_prompt
 from app.rag.retrieval.service import Retrieval, RetrievalService, Retrieved
+from app.rag.strategy import complex_question
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +55,15 @@ class RagPipeline:
         settings: Settings,
         cache: Cache | None,
         user_id: UUID,
+        complex_llm: LLMService | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._llm = llm
         self._cache = cache
         self._user_id = user_id
         self._model = settings.llm_answer_model
+        self._complex_llm = complex_llm
+        self._complex_model = settings.llm_complex_model
         self._prompt = load_prompt(ANSWER_PROMPT)
         self._builder = ContextBuilder(settings.token_budget, self._prompt)
         self._budget = settings.token_budget
@@ -83,7 +89,8 @@ class RagPipeline:
         start = perf_counter()
         status, code = "success", None
         try:
-            return await self._ask(ctx, body, start, history, emit, regenerate, trace)
+            with span("ask"):
+                return await self._ask(ctx, body, start, history, emit, regenerate, trace)
         except (asyncio.CancelledError, ConnectionAbortedError):
             status = "cancelled"
             raise
@@ -244,11 +251,14 @@ class RagPipeline:
             temperature=retrieved.settings.temperature,
         )
         generated = False
+        llm, model = self._llm, self._model
+        if self._complex_llm and complex_question(body.question):
+            llm, model = self._complex_llm, self._complex_model
 
         async def generate() -> LLMResult:
             nonlocal generated
             generated = True
-            return await self._llm.generate(
+            return await llm.generate(
                 ctx.workspace_id,
                 "answer",
                 messages,
@@ -259,30 +269,58 @@ class RagPipeline:
 
         if bypass or retrieved.response.degraded:
             return await generate()
-        key = keys.answer(
-            ctx.workspace_id,
-            retrieved.index_version,
-            self._model,
-            prompt_version,
-            {
-                "user": str(self._user_id),
-                "embedding": retrieved.response.embedding_model,
-                "settings": retrieved.settings.model_dump(mode="json"),
-                "filters": body.filters.model_dump(mode="json"),
-                "generation": asdict(options),
-                "prompt": messages[-1].content,
-                "chunks": [str(item.chunk_id) for item in retrieved.response.items],
-            },
-            body.question,
-            memory,
-        )
+        scope = {
+            "user": str(self._user_id),
+            "embedding": retrieved.response.embedding_model,
+            "settings": retrieved.settings.model_dump(mode="json"),
+            "filters": body.filters.model_dump(mode="json"),
+            "generation": asdict(options),
+            "context": messages[-1].content.rsplit("<question>", 1)[0],
+            "chunks": [str(item.chunk_id) for item in retrieved.response.items],
+        }
+
+        def cache_key(question: str) -> str:
+            return keys.answer(
+                ctx.workspace_id,
+                retrieved.index_version,
+                model,
+                prompt_version,
+                scope,
+                question,
+                memory,
+            )
 
         def ttl(value: LLMResult) -> int:
-            if value.stop_reason is not StopReason.END or value.model != self._model:
+            if value.stop_reason is not StopReason.END or value.model != model:
                 return 0
             return keys.ANSWER_TTL
 
-        result = await read_through(self._cache, key, ttl, _RESULT, generate)
+        async def reuse_or_generate() -> LLMResult:
+            found = retrieved.response
+            if (
+                not self._cache
+                or not retrieved.settings.semantic_cache_enabled
+                or memory
+                or found.search_mode == "keyword"
+                or found.rewritten_query
+            ):
+                return await generate()
+            alias = "semantic:" + cache_key(semantic.intent(body.question))
+            vector, cached = await semantic.lookup(
+                self._cache, alias, ctx.workspace_id, found.embedding_model, body.question
+            )
+            if cached and ttl(cached):
+                self._event["semantic_hit"] = True
+                return cached
+            value = await generate()
+            if vector and ttl(value):
+                entry = semantic.Candidate(vector=vector, result=value)
+                await self._cache.set(alias, entry.model_dump_json().encode(), keys.ANSWER_TTL)
+            return value
+
+        result = await read_through(
+            self._cache, cache_key(body.question), ttl, _RESULT, reuse_or_generate
+        )
         self._event["answer_cached"] = not generated
         return result if generated else replace(result, usage=TokenUsage())
 
@@ -290,7 +328,8 @@ class RagPipeline:
     def _stage(self, name: str) -> Iterator[None]:
         start = perf_counter()
         try:
-            yield
+            with span(name):
+                yield
         finally:
             self._timings[name] = perf_counter() - start
 
@@ -325,7 +364,8 @@ def _to_response(source: Source) -> AnswerSource:
 async def get_pipeline(
     request: Request, retrieval: Retrieval, llm: LLM, cache: RequestCache, user: CurrentUser
 ) -> RagPipeline:
-    return RagPipeline(retrieval, llm, request.app.state.settings, cache, user.id)
+    state = request.app.state
+    return RagPipeline(retrieval, llm, state.settings, cache, user.id, state.complex_llm)
 
 
 Pipeline = Annotated[RagPipeline, Depends(get_pipeline)]

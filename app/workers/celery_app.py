@@ -7,19 +7,21 @@ from uuid import UUID
 
 import httpx
 from celery.signals import setup_logging
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_session_factory
+from app.modules.documents.models import Document, IngestionJob
 from app.modules.evaluations.runner import execute, recover_runs
 from app.providers.cache.redis import RedisCache, create_redis
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
 from app.rag.ingestion import IngestionService
 from app.rag.jobs import LEASE, reserve_dispatches
-from app.workers.broker import CLEANUP, EVALUATE, INGEST, RECOVER, create_celery, send_job
+from app.workers.broker import CLEANUP, EVALUATE, INGEST, OCR, RECOVER, create_celery, send_job
 from app.workers.cleanup import cleanup
 
 app = create_celery(get_settings())
@@ -68,9 +70,15 @@ async def _ingest(job_id: UUID) -> None:
 async def _recover() -> None:
     async with _sessions() as sessions, sessions.begin() as session:
         jobs = await reserve_dispatches(session)
+        formats = await session.execute(
+            select(IngestionJob.id, Document.format)
+            .join(Document, Document.id == IngestionJob.document_id)
+            .where(IngestionJob.id.in_(jobs))
+        )
+        ocr = {key for key, fmt in formats if fmt.requires_ocr}
         runs = await recover_runs(session)
     for job_id in jobs:
-        await send_job(app, job_id)
+        await send_job(app, job_id, task=OCR if job_id in ocr else INGEST)
     for run_id in runs:
         await send_job(app, run_id, task=EVALUATE)
 
@@ -105,6 +113,7 @@ def clean() -> None:
 
 
 app.task(name=INGEST)(ingest)
+app.task(name=OCR)(ingest)
 app.task(name=EVALUATE)(evaluate)
 app.task(name=RECOVER)(recover)
 app.task(name=CLEANUP)(clean)

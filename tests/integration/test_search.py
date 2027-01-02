@@ -83,6 +83,35 @@ async def test_search_viewer_filters_and_diagnostics(client: AsyncClient) -> Non
         assert (await client.post(f"{path}/search", json=invalid)).status_code == 422
 
 
+async def test_lab_options_are_scoped_to_one_retrieval(client: AsyncClient) -> None:
+    owner = await sign_up(client)
+    client.headers.update(owner.headers)
+    path = await create_workspace(client, owner)
+    await upload(client, path, "rotate JWT")
+    await upload(client, path, "password")
+    query = {"query": "JWT"}
+    options = {"search_mode": "keyword", "reranking_enabled": False}
+    request = {**query, "options": options}
+    original = (await client.get(path)).json()
+    for mode in ("keyword", "vector", "keyword"):
+        options["search_mode"] = mode
+        result = (await client.post(f"{path}/retrieve", json=request)).raise_for_status().json()
+        assert result["search_mode"] == mode
+        assert len(result["items"]) == (1 if mode == "keyword" else 2)
+        assert result["items"][0]["ranks"]["reranked"] is None
+    assert (await client.get(path)).json() == original
+    assert (await client.post(f"{path}/retrieve", json=query)).json()["search_mode"] == "hybrid"
+    assert (await client.post(f"{path}/search", json=request)).status_code == 422
+    assert (
+        await client.post(f"{path}/retrieve", json={**query, "options": {"x": 1}})
+    ).status_code == 422
+    viewer = await sign_up(client, "viewer@example.com")
+    await invite(client, path, owner, viewer, "viewer")
+    client.headers.update(viewer.headers)
+    assert (await client.post(f"{path}/retrieve", json=request)).status_code == 403
+    assert (await client.post(f"{path}/retrieve", json=query)).status_code == 200
+
+
 async def test_keyword_search_finds_exact_identifiers_in_own_workspace(
     client: AsyncClient, path: str
 ) -> None:

@@ -5,20 +5,35 @@ from fastapi import APIRouter, Response
 from app.api.docs import STREAM, errors
 from app.api.limits import AskLimit, SearchLimit
 from app.api.streaming import EventStream
+from app.db.session import Session
+from app.modules.search import sql_agent
 from app.modules.search.schemas import (
     AskRequest,
     AskResponse,
+    RetrievalRequest,
     RetrievalResponse,
     SearchRequest,
     SearchResponse,
 )
 from app.modules.workspaces.dependencies import ViewerContext
-from app.modules.workspaces.errors import WorkspaceNotFoundError
+from app.modules.workspaces.errors import ForbiddenError, WorkspaceNotFoundError
+from app.modules.workspaces.models import Role
 from app.providers.embeddings.base import EmbeddingError
 from app.rag.pipeline import Pipeline
 from app.rag.retrieval.service import Retrieval
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["Search"])
+
+
+@router.post("/sql", dependencies=[SearchLimit], responses=errors(400, WorkspaceNotFoundError))
+async def corpus_query(
+    body: sql_agent.CorpusQuestion, ctx: ViewerContext, session: Session
+) -> sql_agent.CorpusAnswer:
+    """Подсчитывает опубликованные документы, фрагменты, токены или байты по форматам.
+
+    Пример — `{"question":"Сколько документов по форматам?"}`
+    """
+    return await sql_agent.summarize(ctx, body, session)
 
 
 @router.post(
@@ -40,15 +55,19 @@ async def search(body: SearchRequest, ctx: ViewerContext, retrieval: Retrieval) 
     "/retrieve",
     summary="Поиск с диагностикой этапов",
     dependencies=[SearchLimit],
-    responses=errors(402, WorkspaceNotFoundError, 409, EmbeddingError),
+    responses=errors(402, ForbiddenError, WorkspaceNotFoundError, 409, EmbeddingError),
 )
 async def retrieve(
-    body: SearchRequest, ctx: ViewerContext, retrieval: Retrieval
+    body: RetrievalRequest, ctx: ViewerContext, retrieval: Retrieval
 ) -> RetrievalResponse:
     """Возвращает результаты, позиции на этапах поиска и время каждого этапа в миллисекундах.
 
-    Пример — `{"query":"JWT","filters":{"filename":"auth.md"}}`
+    Владелец может изменить параметры одного запуска в Search Lab без записи настроек.
+
+    Пример — `{"query":"JWT","options":{"search_mode":"keyword","reranking_enabled":false}}`
     """
+    if body.options is not None and ctx.role != Role.OWNER:
+        raise ForbiddenError
     return await retrieval.retrieve(ctx, body)
 
 

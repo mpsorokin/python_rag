@@ -11,6 +11,9 @@ ENV TIKTOKEN_CACHE_DIR=/srv/.tiktoken
 RUN .venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
 FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-eng tesseract-ocr-rus \
+    && rm -rf /var/lib/apt/lists/*
+ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata
 RUN useradd --system --uid 10001 --no-create-home app
 ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ENV TIKTOKEN_CACHE_DIR=/srv/.tiktoken

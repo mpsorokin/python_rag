@@ -6,6 +6,7 @@ from time import perf_counter
 from sqlalchemy import Float, RowMapping, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.tracing import span
 from app.modules.documents.models import DocumentChunk
 from app.modules.search.schemas import SearchFilters
 from app.modules.workspaces.dependencies import WorkspaceContext
@@ -25,7 +26,8 @@ class VectorRetriever(Retriever):
     ) -> Found:
         start = perf_counter()
         # Do not hold a connection while the provider responds.
-        vector = await self._embeddings.embed_query(ctx.workspace_id, query)
+        with span("embedding"):
+            vector = await self._embeddings.embed_query(ctx.workspace_id, query)
         embedding_seconds = perf_counter() - start
         rows, fallback = await self._nearest(ctx, vector, filters, limit)
         return to_found(

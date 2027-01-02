@@ -13,9 +13,17 @@
 | Token theft | Access tokens live for 15 minutes. Refresh tokens are stored as digests, rotate on use, and reuse of an old one ends the session | `test_auth.py`, `test_concurrency.py` |
 | Malicious uploads | The type is taken from the content, not the name or header. 25 MB per file, 100 MiB for an unpacked DOCX and 50,000 chunks per document | `test_uploads.py`, `test_loaders.py`, `test_isolation.py` |
 | Resource exhaustion | Limits for requests, parallel answers, storage, spending and body size. Every external call has a timeout | `test_limits.py`, `test_budget.py` |
-| SSRF | Not applicable. The API does not import pages by URL and never fetches links found in documents | Adding an import by URL needs a check of its own |
+| SSRF | [URL importer](../app/modules/documents/web.py) checks DNS results and numeric socket destinations at each hop. Document links are never crawled | [URL tests](../tests/unit/test_imports.py) |
 | Exposed secrets | Keys come from the environment and are `SecretStr`. Production refuses the example JWT key. CI scans dependencies and the whole Git history | `uv audit` and gitleaks found nothing on 2027-01-02 |
 | Private data in logs | Logs hold IDs, counts and durations. Tracebacks keep the exception type and frames but not the message, which can quote a document | `test_logs_hold_no_private_text` |
+
+## Web imports and workspace policies
+
+Only members with upload rights can import a page. Requests go to public HTTP or HTTPS destinations on standard ports. The client rejects credentials in URLs, private or mixed DNS answers, HTTPS downgrades, compressed responses and oversized bodies. It follows at most five redirects under a single 15-second deadline. Cookies and environment proxies are disabled. Keep outbound firewall restrictions in place for organization-specific networks. Do not import URLs containing secrets. A remote server receives the requested path, query and network address of the fetching service.
+
+Migration 0009 enables [row policies](../migrations/versions/0009_workspace_rls.py) on tenant tables. Compose runs `python -m scripts.init_rls` after migrations and sets `REQUEST_RLS=true`. For a host API, run the same provisioning step with permission to create roles, then start the API with that flag. Standalone development defaults to application checks only. The integration suite provisions the role inside a rolled-back transaction.
+
+After JWT validation, each authenticated transaction uses `SET LOCAL ROLE knowledgehub_request` plus a transaction-local user ID and the workspace ID when present in the route. New transactions and concurrent searches inherit the request identity. The policy checks current membership. API checks still enforce roles and ownership of private chats. Owner connections handle authentication, infrastructure metrics, migrations and workers. This protects against missing tenant predicates in application queries. A compromised database owner or an attacker able to reset the role remains outside this boundary.
 
 ## Limits
 
@@ -66,7 +74,7 @@ With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk t
 
 `POST /ask` also sends the question and up to `context_top_k` passages with their filenames and section titles to the answer model. The default is `MiniMax-M3.1-Flash`. Fallback is disabled by default. Adding a model to `LLM_FALLBACK_MODELS` allows its provider to receive the same input if the primary model fails. Setting `OPENAI_API_KEY` alone only enables OpenAI embeddings.
 
-Two search steps use the utility model, which is also MiniMax by default. Reranking is on by default and sends the query with up to 30 passages, at most 4,000 characters each, for `/search`, `/retrieve` and `/ask`. Query rewriting is off by default and sends the query alone. Turn them off with `reranking_enabled` and `query_rewriting_enabled` in the workspace settings. With `search_mode: keyword`, queries are not sent to the embedding provider.
+The utility model defaults to MiniMax. Reranking sends the query with up to 30 passages, at most 4,000 characters each, for `/search`, `/retrieve` and `/ask`. Query rewriting and keyword multi-query are off by default and send the query alone. Control these calls with `reranking_enabled`, `query_rewriting_enabled` and `multi_query_enabled`. Keyword searches skip query embeddings. A configured `LLM_COMPLEX_MODEL` receives the answer prompt for routed questions. OCR runs in the worker and extracted text follows the same provider rules as uploaded text.
 
 For follow-ups the utility model receives recent messages and the earlier summary to resolve references, including when standalone rewriting is off. The answer model also receives bounded history. A background utility call summarizes older turns. Both history and generated summaries are escaped and treated as untrusted input. Set `TOKEN_BUDGET__HISTORY=0` to omit history and disable summaries.
 

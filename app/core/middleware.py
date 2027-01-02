@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from http import HTTPStatus
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -12,6 +13,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.exceptions import error_response
 from app.core.logging import correlation_id_var, request_id_var
 from app.core.metrics import HTTP_SECONDS
+from app.core.tracing import request_tracer
+from app.db.rls import identity
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +46,7 @@ class RequestContextMiddleware:
         request_id = _accept_id(headers.get(REQUEST_ID_HEADER)) or f"req_{uuid.uuid4().hex}"
         correlation_id = _accept_id(headers.get(CORRELATION_ID_HEADER)) or request_id
         request_token = request_id_var.set(request_id)
+        database_token = identity.set(None)
         correlation_token = correlation_id_var.set(correlation_id)
 
         started_at = time.perf_counter()
@@ -82,7 +86,9 @@ class RequestContextMiddleware:
                 log_request()
 
         try:
-            await self.app(scope, receive, send_with_ids)
+            tracer = getattr(scope["app"].state, "tracer", None)
+            with request_tracer(tracer) if tracer else nullcontext():
+                await self.app(scope, receive, send_with_ids)
         except Exception:
             logger.exception("unhandled_exception")
             if status_code is not None:
@@ -95,4 +101,5 @@ class RequestContextMiddleware:
         finally:
             log_request()
             request_id_var.reset(request_token)
+            identity.reset(database_token)
             correlation_id_var.reset(correlation_token)

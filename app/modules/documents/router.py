@@ -1,8 +1,9 @@
+from dataclasses import replace
 from http import HTTPStatus
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, Request, Response
 
 from app.api.docs import errors
 from app.api.pagination import Page, PageParams
@@ -21,11 +22,13 @@ from app.modules.documents.errors import (
 )
 from app.modules.documents.schemas import ChunkResponse, DocumentResponse, DocumentStatusResponse
 from app.modules.documents.uploads import MAX_FILE_BYTES, MULTIPART_OVERHEAD, receive_file
+from app.modules.documents.web import WebImport, download
 from app.modules.workspaces.dependencies import MemberContext, ViewerContext
 from app.modules.workspaces.errors import WorkspaceNotFoundError
 from app.providers.cache.base import RequestCache
 from app.providers.storage.base import StorageUnavailableError, discard_files
 from app.providers.storage.dependencies import Storage
+from app.rag.loaders.base import DocumentFormat
 
 router = APIRouter(tags=["Documents"])
 
@@ -71,8 +74,10 @@ async def upload_document(
     storage: Storage,
     dispatch: JobDispatcher,
     background: BackgroundTasks,
+    ocr: bool = False,
 ) -> DocumentResponse:
-    """Участник загружает один файл TXT, Markdown, PDF, DOCX или HTML до 25 МБ. Ответ 202
+    """Участник загружает TXT, Markdown, PDF, DOCX, HTML, CSV, PNG или JPEG до 25 МБ.
+    Для сканов PDF укажите ocr=true. Ответ 202
     означает постановку в очередь.
 
     Пример — `multipart/form-data, file=@guide.md`
@@ -80,6 +85,41 @@ async def upload_document(
     # Do not hold a database connection while a slow client sends the file.
     await session.commit()
     async with receive_file(request) as upload:
+        if ocr:
+            if upload.format != DocumentFormat.PDF:
+                raise InvalidUploadError("The ocr option applies only to PDF uploads")
+            upload = replace(upload, format=DocumentFormat.PDF_OCR)
+        document, job_id = await service.create_document(
+            session, storage, ctx, user.id, upload, request.app.state.settings
+        )
+    background.add_task(
+        request.app.state.dispatch_ocr if document.format.requires_ocr else dispatch, job_id
+    )
+    return document
+
+
+@router.post(
+    "/workspaces/{workspace_id}/documents/import",
+    status_code=202,
+    responses=errors(400, 403, WorkspaceNotFoundError, 409, 413, 415, StorageUnavailableError),
+)
+async def import_page(
+    body: WebImport,
+    request: Request,
+    ctx: MemberContext,
+    user: CurrentUser,
+    session: Session,
+    storage: Storage,
+    dispatch: JobDispatcher,
+    background: BackgroundTasks,
+) -> DocumentResponse:
+    """Сохраняет снимок публичной HTML-страницы или текста по HTTP(S).
+
+    Пример — `{"url":"https://example.org/guide"}`
+    """
+    await session.commit()
+    upload = await download(body)
+    with upload.file:
         document, job_id = await service.create_document(
             session, storage, ctx, user.id, upload, request.app.state.settings
         )
@@ -146,6 +186,7 @@ async def delete_document(
 )
 async def reindex_document(
     document_id: UUID,
+    request: Request,
     ctx: DocumentAdminContext,
     session: Session,
     dispatch: JobDispatcher,
@@ -156,7 +197,9 @@ async def reindex_document(
     Пример — `POST /api/v1/documents/{document_id}/reindex`
     """
     document, job_id = await service.reindex_document(session, ctx, document_id)
-    background.add_task(dispatch, job_id)
+    background.add_task(
+        request.app.state.dispatch_ocr if document.format.requires_ocr else dispatch, job_id
+    )
     return document
 
 
@@ -173,6 +216,33 @@ async def list_chunks(
     Пример — `GET /api/v1/documents/{document_id}/chunks?page_size=10`
     """
     return await repository.list_chunks(session, ctx, document_id, params)
+
+
+@router.get(
+    "/documents/{document_id}/image",
+    response_class=Response,
+    responses={
+        **errors(DocumentNotFoundError, StorageUnavailableError),
+        200: {"content": {"image/png": {}, "image/jpeg": {}}},
+    },
+)
+async def source_image(
+    document_id: UUID, ctx: DocumentViewerContext, session: Session, storage: Storage
+) -> Response:
+    """Возвращает исходное изображение для проверки распознанного текста в ответе.
+
+    Пример — `GET /api/v1/documents/{document_id}/image`
+    """
+    doc = await repository.get_document(session, ctx, document_id)
+    if not doc.searchable or doc.format not in (DocumentFormat.PNG, DocumentFormat.JPEG):
+        raise DocumentNotFoundError
+    version = await repository.latest_version(session, ctx, document_id)
+    await session.commit()
+    return Response(
+        await storage.get(version.storage_key),
+        media_type="image/" + doc.format.value,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
 
 
 @router.get(

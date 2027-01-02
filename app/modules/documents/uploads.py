@@ -35,6 +35,10 @@ _EXTENSIONS = {
     ".docx": DocumentFormat.DOCX,
     ".html": DocumentFormat.HTML,
     ".htm": DocumentFormat.HTML,
+    ".csv": DocumentFormat.CSV,
+    ".png": DocumentFormat.PNG,
+    ".jpeg": DocumentFormat.JPEG,
+    ".jpg": DocumentFormat.JPEG,
 }
 
 
@@ -116,6 +120,10 @@ def detect_format(file: BinaryIO, filename: str) -> DocumentFormat:
             matches = b"%PDF-" in head[:1024]
         case DocumentFormat.DOCX:
             matches = head.startswith(b"PK") and _is_docx(file)
+        case DocumentFormat.PNG:
+            matches = head.startswith(b"\x89PNG\r\n\x1a\n")
+        case DocumentFormat.JPEG:
+            matches = head.startswith(b"\xff\xd8\xff")
         case _:
             matches = looks_like_text(head) and not head.startswith((b"%PDF-", b"PK\x03\x04"))
     if file_format is None or not matches:

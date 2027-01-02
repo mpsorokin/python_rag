@@ -60,7 +60,7 @@ async def test_unsigned_forged_and_expired_jwt_rejected(
     assert (await client.get("/auth/me")).status_code == 401
     for token in (
         "invalid",
-        jwt.encode(claims, None, algorithm="none"),
+        jwt.encode(claims, "", algorithm="none"),
         jwt.encode(claims, "wrong-key" * 8, algorithm="HS256"),
         jwt.encode(claims, key, algorithm="HS384"),
         jwt.encode({**claims, "exp": 0}, key, algorithm="HS256"),

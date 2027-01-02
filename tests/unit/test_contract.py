@@ -19,11 +19,14 @@ ROUTES = {
     "/workspaces/{workspace_id}/members": "get post",
     "/workspaces/{workspace_id}/members/{user_id}": "patch delete",
     "/workspaces/{workspace_id}/documents": "get post",
+    "/workspaces/{workspace_id}/documents/import": "post",
     "/documents/{document_id}": "get delete",
     "/documents/{document_id}/status": "get",
     "/documents/{document_id}/chunks": "get",
+    "/documents/{document_id}/image": "get",
     "/documents/{document_id}/reindex": "post",
     "/workspaces/{workspace_id}/search": "post",
+    "/workspaces/{workspace_id}/sql": "post",
     "/workspaces/{workspace_id}/retrieve": "post",
     "/workspaces/{workspace_id}/ask": "post",
     "/workspaces/{workspace_id}/ask/stream": "post",
@@ -33,6 +36,7 @@ ROUTES = {
     "/conversations/{conversation_id}/messages/stream": "post",
     "/messages/{message_id}/regenerate": "post",
     "/messages/{message_id}/feedback": "post",
+    "/messages/{message_id}/review": "post",
     "/workspaces/{workspace_id}/analytics": "get",
     "/workspaces/{workspace_id}/usage": "get",
     "/workspaces/{workspace_id}/evaluations": "post",
@@ -44,6 +48,8 @@ async def test_public_contract(fake_settings: Settings) -> None:
     app = create_app(fake_settings)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         assert (await client.get("/docs")).status_code == 200
+        for asset in ("", "lab.js", "lab.css"):
+            assert (await client.get("/search-lab/" + asset)).status_code == 200
         schema = (await client.get("/openapi.json")).raise_for_status().json()
     expected = {f"/api/v1{path}": methods for path, methods in ROUTES.items()}
     expected.update({"/metrics": "get", "/health/live": "get", "/health/ready": "get"})
