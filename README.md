@@ -322,11 +322,12 @@ uv run uvicorn app.main:create_app --factory --reload
 
 Rebuild the worker after changing ingestion code. For local debugging on Windows, stop the Compose worker and run `uv run celery -A app.workers.celery_app:app worker --pool=solo -l INFO`. The normal prefork worker runs in Docker.
 
-Run the checks with these commands:
+Run the checks locally before pushing. CI runs only linting, type checks and the security scan. Tests, migration checks, coverage thresholds and the [production rehearsal](docs/deployment.md#offline-rehearsal) are local checks.
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"  # Once per cache
+uv run alembic upgrade head && uv run alembic check
 uv run pytest                        # Requires PostgreSQL, Redis and S3
 uv run pytest -m "not integration"   # Runs without external services
 uv run pytest --cov
@@ -341,4 +342,4 @@ Integration tests create a separate temporary database and apply migrations once
 
 Run pytest from the host with local services on loopback. The suite limits socket connections to loopback and blocks external HTTP requests through both model SDK transports. Download the tokenizer vocabulary before the first run. The live E2E test starts Uvicorn on an ephemeral port and a Celery worker on a private Redis queue. The production rehearsal also checks a prefork worker, shutdown during streaming and a restore to fresh volumes.
 
-The **Paid evaluation** workflow runs only by manual dispatch on `main` with explicit confirmation. Configure the `evaluation` environment with `MINIMAX_API_KEY` and, for vector suites, `OPENAI_API_KEY`. Choose a suite and a USD ceiling within the workspace budget. The workflow retains the JSON export and any generated summary for seven days. Ordinary CI uses offline providers.
+The **Paid evaluation** workflow runs only by manual dispatch on `main` with explicit confirmation. Configure the `evaluation` environment with `MINIMAX_API_KEY` and, for vector suites, `OPENAI_API_KEY`. Choose a suite and a USD ceiling within the workspace budget. The workflow retains the JSON export and any generated summary for seven days.

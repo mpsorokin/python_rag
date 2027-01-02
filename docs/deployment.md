@@ -67,7 +67,7 @@ On a replacement host, build or load the matching application image first. Verif
 
 ## Offline rehearsal
 
-With uv installed and port 18081 free, run the same check as CI.
+CI does not run this check. Run it locally before pushing changes to the image, the production Compose file, shutdown handling or snapshots. It needs uv and a free port 18081.
 
 ```bash
 docker build -t knowledgehub-ai:stage11-check .
