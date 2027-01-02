@@ -12,6 +12,7 @@ from app.core.config import Settings
 logger = logging.getLogger(__name__)
 
 INGEST = "knowledgehub.ingest"
+EVALUATE = "knowledgehub.evaluate"
 RECOVER = "knowledgehub.recover"
 CLEANUP = "knowledgehub.cleanup"
 
@@ -38,9 +39,9 @@ def create_celery(settings: Settings) -> Celery:
     return app
 
 
-async def send_job(app: Celery, job_id: UUID) -> None:
+async def send_job(app: Celery, job_id: UUID, *, task: str = INGEST) -> None:
     try:
         # Kombu is synchronous. The durable pending row covers a failed publish.
-        await asyncio.to_thread(app.send_task, INGEST, args=[str(job_id)], retry=False)
+        await asyncio.to_thread(app.send_task, task, args=[str(job_id)], retry=False)
     except Exception:
-        logger.warning("ingestion_dispatch_failed", extra={"job_id": job_id})
+        logger.warning("job_dispatch_failed", extra={"job_id": job_id, "task": task})

@@ -341,8 +341,8 @@ async def test_default_llm_is_flash_even_with_an_embedding_key(fake_settings: Se
             assert [item.name for item, _ in chain._candidates] == ["MiniMax-M3.1-Flash"]
         finally:
             await chain.aclose()
-    assert selected_models([], settings) == [("MiniMax-M3.1-Flash", "low")]
-    assert settings.llm_utility_effort == "low"
+    assert selected_models([], settings) == [("MiniMax-M3.1-Flash", "medium")]
+    assert settings.llm_utility_effort == "medium"
 
 
 def test_models_without_a_key_are_skipped(fake_settings: Settings) -> None:

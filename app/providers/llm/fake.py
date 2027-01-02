@@ -46,6 +46,22 @@ class FakeLLMProvider(ModelAdapter):
             question = _PRONOUN.sub(lambda _: replacement, question, count=1)
         if not match and prompt.startswith(("<summary>", "<user>", "<assistant>")):
             text = re.sub(r"</?(?:user|assistant|summary)>", "", prompt)[:500]
+        elif options.json_object and messages[0].content.startswith("Evaluate a RAG answer."):
+            # Exercise the judge contract offline. Only support verbatim extracts.
+            payload = json.loads(prompt)
+            claim = re.sub(r"\[\d+\]", "", payload["answer"]).strip()
+            supported = [
+                int(number)
+                for number, body in _SOURCE.findall(payload["context"])
+                if int(number) in payload["cited"] and claim and claim in body
+            ]
+            text = json.dumps(
+                {
+                    "faithful": bool(supported),
+                    "relevant": bool(_words(claim) & _words(payload["question"])),
+                    "supported_ids": supported,
+                }
+            )
         elif candidates := _CANDIDATE.findall(prompt):
             text = self._rank(question, candidates)
         elif options.json_object:

@@ -41,6 +41,7 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    git_commit: str = ""
     jwt_secret: SecretStr = Field(min_length=32)
 
     postgres_host: str = "127.0.0.1"
@@ -74,14 +75,14 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     # Model IDs refer to app/providers/llm/models.toml.
     llm_answer_model: str = DEFAULT_LLM_MODEL
-    llm_answer_effort: Effort = "low"
+    llm_answer_effort: Effort = "medium"
     llm_fallback_models: str = ""
     llm_timeout_seconds: float = Field(default=60, gt=0)
     token_budget: TokenBudget = TokenBudget()
     chat_history_messages: int = Field(default=10, ge=1, le=100)
     # Query rewriting and reranking. After the timeout the search goes on without the step.
     llm_utility_model: str = DEFAULT_LLM_MODEL
-    llm_utility_effort: Effort = "low"
+    llm_utility_effort: Effort = "medium"
     rewrite_timeout_seconds: float = Field(default=4, gt=0)
     rerank_timeout_seconds: float = Field(default=6, gt=0)
 

@@ -1,6 +1,6 @@
 # Answer models
 
-**Decision.** Use `MiniMax-M3.1-Flash` with `effort: low` for answers, as for reranking and rewriting, because of its plan limits. It replaced `MiniMax-M4` on 2027-01-02. All four candidates passed all 20 questions, so this dataset gives no quality reason against it. It is too small and too easy to prove that the models are equal.
+**Decision.** The current default is `MiniMax-M3.1-Flash` with medium effort for all roles. The historical comparison below used low effort for Flash. See the [v1 evaluation](../evaluation-report.md) for the reasoning comparison. It replaced `MiniMax-M4` on 2027-01-02. All four candidates passed all 20 questions, so this dataset gives no quality reason against it. It is too small and too easy to prove that the models are equal.
 
 ## Results
 

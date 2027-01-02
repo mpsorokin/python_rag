@@ -3,6 +3,7 @@
 !uv.lock
 !app
 !scripts
+!datasets/eval/v1
 !alembic.ini
 !migrations
 **/__pycache__

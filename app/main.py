@@ -19,6 +19,7 @@ from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
 from app.modules.conversations.router import router as conversation_router
 from app.modules.documents.router import router as document_router
+from app.modules.evaluations.router import router as evaluation_router
 from app.modules.search.router import router as search_router
 from app.modules.usage.service import usage_recorder
 from app.modules.workspaces.router import router as workspace_router
@@ -29,7 +30,7 @@ from app.rag.embeddings import create_embeddings
 from app.rag.generation import LLMService
 from app.rag.reranking import LLMReranker
 from app.rag.rewriting import LLMQueryRewriter
-from app.workers.broker import create_celery, send_job
+from app.workers.broker import EVALUATE, create_celery, send_job
 
 
 @asynccontextmanager
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 settings, client, app.state.session_factory, query_cache=app.state.cache
             )
             app.state.dispatch = partial(send_job, broker)
+            app.state.dispatch_evaluation = partial(send_job, broker, task=EVALUATE)
 
             record = usage_recorder(app.state.session_factory)
             effort = settings.llm_utility_effort
@@ -105,4 +107,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(document_router, prefix="/api/v1")
     app.include_router(conversation_router, prefix="/api/v1")
     app.include_router(search_router, prefix="/api/v1")
+    app.include_router(evaluation_router, prefix="/api/v1")
     return app

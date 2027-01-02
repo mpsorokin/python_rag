@@ -11,12 +11,13 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.db.session import create_session_factory
+from app.modules.evaluations.runner import execute, recover_runs
 from app.providers.cache.redis import RedisCache, create_redis
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
 from app.rag.ingestion import IngestionService
 from app.rag.jobs import LEASE, reserve_dispatches
-from app.workers.broker import CLEANUP, INGEST, RECOVER, create_celery, send_job
+from app.workers.broker import CLEANUP, EVALUATE, INGEST, RECOVER, create_celery, send_job
 from app.workers.cleanup import cleanup
 
 app = create_celery(get_settings())
@@ -57,8 +58,22 @@ async def _ingest(job_id: UUID) -> None:
 async def _recover() -> None:
     async with _sessions() as sessions, sessions.begin() as session:
         jobs = await reserve_dispatches(session)
+        runs = await recover_runs(session)
     for job_id in jobs:
         await send_job(app, job_id)
+    for run_id in runs:
+        await send_job(app, run_id, task=EVALUATE)
+
+
+async def _evaluate(run_id: UUID) -> None:
+    async with _sessions() as sessions:
+        status = await execute(sessions, run_id, get_settings(), seconds=540)
+    if status == "queued":
+        await send_job(app, run_id, task=EVALUATE)
+
+
+def evaluate(run_id: str) -> None:
+    asyncio.run(_evaluate(UUID(run_id)))
 
 
 async def _cleanup() -> None:
@@ -80,5 +95,6 @@ def clean() -> None:
 
 
 app.task(name=INGEST)(ingest)
+app.task(name=EVALUATE)(evaluate)
 app.task(name=RECOVER)(recover)
 app.task(name=CLEANUP)(clean)

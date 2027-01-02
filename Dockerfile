@@ -19,6 +19,7 @@ COPY --from=builder /srv/.venv .venv
 COPY --from=builder /srv/.tiktoken .tiktoken
 COPY app app
 COPY scripts scripts
+COPY datasets/eval/v1 datasets/eval/v1
 COPY alembic.ini .
 COPY migrations migrations
 USER app

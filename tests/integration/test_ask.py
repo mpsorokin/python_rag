@@ -110,7 +110,7 @@ async def test_ask_verifies_citations_and_records_usage(
     }
     assert "lunch" not in backup.prompts[0]
     assert not backup.held_connection
-    assert backup.options[0].effort == "low"
+    assert backup.options[0].effort == "medium"
 
     row = (await connection.execute(select(LLMUsage.__table__))).mappings().one()
     assert row["workspace_id"] == UUID(path.split("/")[-1])

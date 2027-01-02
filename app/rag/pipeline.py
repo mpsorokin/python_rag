@@ -27,7 +27,7 @@ from app.providers.cache import keys
 from app.providers.cache.base import Cache, RequestCache, read_through
 from app.providers.llm.base import GenerationOptions, LLMResult, Message, StopReason, TokenUsage
 from app.rag.citations import TokenBuffer, check_citations, split_refusal
-from app.rag.context import ContextBuilder, Source
+from app.rag.context import Context, ContextBuilder, Source
 from app.rag.generation import LLM, LLMService
 from app.rag.history import fit_history
 from app.rag.prompts import Prompt, load_prompt
@@ -47,7 +47,7 @@ class RagPipeline:
         retrieval: RetrievalService,
         llm: LLMService,
         settings: Settings,
-        cache: Cache,
+        cache: Cache | None,
         user_id: UUID,
     ) -> None:
         self._retrieval = retrieval
@@ -72,6 +72,7 @@ class RagPipeline:
         history: Sequence[str] = (),
         emit: Emit | None = None,
         regenerate: bool = False,
+        trace: Callable[[Retrieved, Context, LLMResult | None], None] | None = None,
     ) -> AskResponse:
         start = perf_counter()
         self.check_question(body)
@@ -143,6 +144,8 @@ class RagPipeline:
         if emit and answer.startswith(prefix := "".join(sent)) and len(answer) > len(prefix):
             await emit("token", {"text": answer[len(prefix) :]})
         latency_ms = round((perf_counter() - start) * 1000)
+        if trace:
+            trace(retrieved, context, result)
         logger.info(
             "rag_completed",
             extra={

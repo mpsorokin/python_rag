@@ -35,7 +35,7 @@ Both providers return 1024 coordinates. Each successful API batch records actual
 
 ### Answer models
 
-`MiniMax-M3.1-Flash` with low effort handles answers, streaming, query rewriting, reranking and conversation summaries by default. Set `MINIMAX_API_KEY` to enable it. `LLM_ANSWER_MODEL` selects the answer model and `LLM_UTILITY_MODEL` selects the model for the other tasks.
+`MiniMax-M3.1-Flash` with medium effort handles answers, streaming, query rewriting, reranking and conversation summaries by default. Set `MINIMAX_API_KEY` to enable it. Adjust `LLM_ANSWER_EFFORT` and `LLM_UTILITY_EFFORT` independently. Existing environment values override the defaults. `LLM_ANSWER_MODEL` selects the answer model and `LLM_UTILITY_MODEL` selects the model for the other tasks.
 
 Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake`, `LLM_UTILITY_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
 
@@ -228,6 +228,54 @@ Read blank-line-separated SSE events. Ignore heartbeat comments starting with `:
 5. An `error` event ends a failed stream with a safe code and message. A disconnect stops generation and marks a pending chat reply `cancelled`. Failed and cancelled replies stay out of subsequent prompts.
 
 See the [comparison of answer models](docs/benchmarks/answer-models.md).
+
+## Evaluation
+
+See the [benchmark history](benchmarks/README.md) for dated model comparisons, costs and replay configurations. Run `uv run python -m scripts.evaluation_report evaluation.json` without `--output` to archive a report and its configuration in the root `benchmarks/` folder.
+
+The [v1 report](docs/evaluation-report.md) covers a fictional bilingual corpus of ten documents and 100 questions. Run the offline search experiment from a development checkout with local PostgreSQL running and the same database privileges as integration tests.
+
+```bash
+uv run python -m scripts.evaluate --temporary --config datasets/eval/v1/keyword.json
+uv run python -m scripts.evaluation_report evaluation.json --output summary.md
+```
+
+The first command creates and drops a disposable database. It makes no provider calls. The [full recorded configuration](benchmarks/2027-01-02/085535-keyword-98233573.json) can replace the short preset for strict replay on the same source tree.
+
+| Suite | Split | Work |
+|---|---|---|
+| `keyword` | dev | Nine PostgreSQL full-text retrieval settings, no model calls |
+| `keyword-smoke`, `keyword-dev` | dev | Five or 60 questions with full-text retrieval, streamed answers and judging. Requires only the configured LLM keys |
+| `smoke` | dev | Five questions with D |
+| `sweep` | dev | Nine hybrid retrieval settings, changing one setting per row |
+| `dev` | dev | A–D on 60 questions |
+| `test` | held out | A–D on 40 questions, three repetitions each, real providers only |
+
+**Live runs consume quota and can incur charges.** The default answer and utility model is MiniMax-M3.1-Flash with medium effort. The utility model also judges answers. Use an appropriate pay-as-you-go key for batch evaluation. Vector runs additionally require an OpenAI or Voyage embedding key. Application caches and fallback models are disabled. The provider may still bill cached input at its own rate.
+
+For durable runs apply migration `0007`, start Redis and use an existing workspace. The CLI runs inline. In containers, set `GIT_COMMIT` to the build revision before starting Compose. Without Git metadata the commit field is `unknown`. Each configuration also includes a source digest. The following commands illustrate a billed smoke run with a USD 0.05 ceiling, resumption and replay of the saved settings.
+
+```bash
+uv run alembic upgrade head
+uv run python -m scripts.evaluate --workspace "$WORKSPACE_ID" --suite smoke --budget-usd 0.05 --output smoke.json
+uv run python -m scripts.evaluate --resume "$RUN_ID" --output resumed.json
+uv run python -m scripts.evaluate --workspace "$WORKSPACE_ID" --config smoke.json --output replay.json
+```
+
+Use `--export "$RUN_ID"` to read results without executing any questions. All three keyword suites also support `--temporary` in a development checkout. Only the JSON export survives a temporary run. The server and CLI create an isolated index for the bundled corpus. They never search the selected workspace's files. The workspace owns the report and usage records.
+
+Admins and owners can submit `POST /api/v1/workspaces/{workspace_id}/evaluations` with `{"suite":"keyword","budget_usd":"0.01"}`. The API returns 202 and a run ID. Any member can use `GET /api/v1/evaluations/{run_id}` to read the configuration, status, spend and individual results. Workers commit after each question. Beat requeues interrupted jobs after the five-minute lease expires. Use the CLI to resume a failed run after fixing the cause. A budget stop is terminal.
+
+Each run processes one question at a time. Redis spaces LLM starts across evaluation workers by at least 316 ms, including retries. Before billed calls the runner reserves an estimated upper bound using input bytes, framing and the maximum output allowance. Returned usage replaces the estimate. Calls interrupted before usage arrives can leave a reservation. The ceiling applies to local estimates, not the provider invoice. Query costs exclude the judge and index build. The run total includes both.
+
+For calibration export a blinded sample of 20 distinct dev answers. A reviewer fills in `human.faithful`, `human.relevant` and `human.supported_ids` in each JSONL record. Preserve the IDs and answer text.
+
+```bash
+uv run python -m scripts.evaluation_report dev.json --output dev.md --review review.jsonl
+uv run python -m scripts.evaluation_report dev.json --output reviewed.md --labels review.jsonl
+```
+
+To compare completed exports with identical questions, corpus and retrieval variants, add `--baseline previous.json` for each baseline. The script pairs observations by question ID. For the [MiniMax comparison](benchmarks/README.md), each run used `--temporary --suite keyword-dev --budget-usd 0.05`. Set both effort variables to the same level for each run (`low`, `medium` or `high`).
 
 ## Development
 

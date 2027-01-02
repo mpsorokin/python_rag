@@ -37,7 +37,7 @@ RATE_LIMIT_PAUSE = 30.0
 # Effort settings for explicitly requested comparisons.
 MODELS: tuple[tuple[str, Effort], ...] = (
     ("MiniMax-M4", "low"),
-    ("MiniMax-M3.1-Flash", "low"),
+    ("MiniMax-M3.1-Flash", "medium"),
     ("DeepSeek-Flash", "none"),
     ("MiniMax-M3", "none"),
 )

@@ -101,8 +101,8 @@ async def app(
         utility = LLMService(create_utility_llm(db_settings, 5), record)
         app.state.llm = LLMService(create_llm(db_settings), record)
         app.state.summarizer = utility
-        app.state.rewriter = LLMQueryRewriter(utility, "low")
-        app.state.reranker = LLMReranker(utility, "low")
+        app.state.rewriter = LLMQueryRewriter(utility, db_settings.llm_utility_effort)
+        app.state.reranker = LLMReranker(utility, db_settings.llm_utility_effort)
         yield app
         for key in storage.keys:
             await S3FileStorage.delete_prefix(storage, key)
