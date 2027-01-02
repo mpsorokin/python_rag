@@ -4,7 +4,7 @@ import argparse
 import json
 from contextlib import closing
 
-from seed import CONFIG, DATA, corpus, listing, post, read, require, session
+from seed import CONFIG, DATA, corpus, listing, post, read, require, session, snapshot_size
 
 
 def run(tag):
@@ -13,7 +13,7 @@ def run(tag):
         ws = c.get(root).raise_for_status().json()
         require(CONFIG.items() <= ws["settings"].items(), "Unexpected settings")
         docs = listing(c, root)
-        require(docs.keys() == corpus(188).keys(), "Expected expanded index")
+        size = snapshot_size(docs)
         # Sample every subject area within the API limit of 100 explicit IDs.
         names = [n for i, n in enumerate(corpus(150)) if i % 3 != 2]
         ids = [docs[n]["id"] for n in names]
@@ -41,7 +41,8 @@ def run(tag):
         print(
             tag, sum(r["status"] == "insufficient_context" for r in results), "refusals out of 20"
         )
-        path = DATA / "results" / f"controls-{tag}.jsonl"
+        suffix = "-988" if size == 988 else ""
+        path = DATA / "results" / f"controls-{tag}{suffix}.jsonl"
         path.write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in results),
             encoding="utf-8",

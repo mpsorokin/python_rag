@@ -20,7 +20,13 @@ type Row = {
   latency_ms: number
   sources: { n: number; file: string; chunk: number }[]
 }
-type Audit = { questions: Question[]; base: Row[]; expanded: Row[]; improved: Row[] }
+type Audit = {
+  questions: Question[]
+  base: Row[]
+  expanded: Row[]
+  improved: Row[]
+  advanced: Row[]
+}
 function covered(row: Row) {
   return row.supported.length > 0 && row.supported.every(Boolean)
 }
@@ -69,7 +75,7 @@ function Trial({ row, title }: { row: Row; title: string }) {
 export function OrbitaAudit() {
   const { docs, openDoc } = useHub()
   const [query, setQuery] = useState('')
-  const [versions, setVersions] = useState(true)
+  const [comparison, setComparison] = useState('rag')
   const [filter, setFilter] = useState('all')
   const { data, error } = useQuery({
     queryKey: ['orbita-audit'],
@@ -77,9 +83,15 @@ export function OrbitaAudit() {
   })
   if (error) return <ErrorBox error={error} />
   if (!data) return <Loading />
-  const before = versions ? data.expanded : data.base
-  const after = versions ? data.improved : data.expanded
-  const titles = versions ? ['RAG v1', 'RAG v2'] : ['150 документов', '188 документов']
+  const advanced = comparison === 'advanced'
+  const original = comparison === 'corpus'
+  const before = advanced ? data.improved : original ? data.base : data.expanded
+  const after = advanced ? data.advanced : original ? data.expanded : data.improved
+  const titles = advanced
+    ? ['188 документов', '988 документов']
+    : original
+      ? ['150 документов', '188 документов']
+      : ['RAG v1', 'RAG v2']
   const base = new Map(before.map((row) => [row.id, row]))
   const expanded = new Map(after.map((row) => [row.id, row]))
   const filtered = data.questions.filter((q) => {
@@ -102,7 +114,7 @@ export function OrbitaAudit() {
   const refused = (r: Row) => r.status === 'insufficient_context'
   const change = (predicate: (r: Row) => boolean) =>
     [before, after].map((rows) => rows.filter(predicate).length).join(' → ')
-  const stats = versions
+  const stats = !original
     ? [
         ['Все цитаты · из ' + before.length, change(covered)],
         ['Обе цитаты · из ' + before.filter((r) => r.supported.length === 2).length, change(both)],
@@ -124,10 +136,11 @@ export function OrbitaAudit() {
       <select
         className="sm:max-w-sm"
         aria-label="Сравнить прогоны"
-        value={versions ? 'rag' : 'corpus'}
-        onChange={(e) => setVersions(e.target.value === 'rag')}
+        value={comparison}
+        onChange={(e) => setComparison(e.target.value)}
       >
         <option value="rag">RAG v1 и v2 · 188 документов</option>
+        <option value="advanced">RAG v2 · 188 и 988 документов</option>
         <option value="corpus">Расширение базы · 150 и 188 документов</option>
       </select>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -141,9 +154,11 @@ export function OrbitaAudit() {
       <p className="hint">
         Сохранённые прогоны Qwen3. Считаем ответы со ссылками на все эталонные фрагменты.
         Правильность формулировок проверяйте отдельно.{' '}
-        {versions
-          ? 'Слева RAG v1, справа RAG v2. Вопросы и документы одинаковые.'
-          : 'Для 20 вопросов источники появились во втором прогоне.'}
+        {advanced
+          ? 'Слева 188 документов, справа 988. В обоих прогонах те же вопросы по первым 188 файлам.'
+          : original
+            ? 'Для 20 вопросов источники появились во втором прогоне.'
+            : 'Слева RAG v1, справа RAG v2. Вопросы и документы одинаковые.'}
       </p>
       <div className="flex flex-col gap-3 sm:flex-row">
         <input

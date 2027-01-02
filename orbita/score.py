@@ -91,32 +91,37 @@ def report(title, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
+        "--advanced", action="store_true", help="Compare v2 on 188 and 988 files"
+    )
+    comparison.add_argument(
         "--expansion", action="store_true", help="Compare the original 150 and 188 file snapshots"
     )
-    expansion = parser.parse_args().expansion
-    before, after = (
-        (snapshot(150), snapshot(188))
-        if expansion
-        else (snapshot(188), snapshot(188, improved=True))
-    )
+    args = parser.parse_args()
+    if args.advanced:
+        names = ("188-v2", "988-v2")
+        before, after = snapshot(188, improved=True), snapshot(988, improved=True)
+    elif args.expansion:
+        names = ("150", "188")
+        before, after = snapshot(150), snapshot(188)
+    else:
+        names = ("v1", "v2")
+        before, after = snapshot(188), snapshot(188, improved=True)
     pairs = list(zip(before, after, strict=True))
     require(all(a["question"] == b["question"] for a, b in pairs), "Unpaired questions")
-    for name, rows in (
-        ("150" if expansion else "v1", before),
-        ("188" if expansion else "v2", after),
-    ):
+    for name, rows in zip(names, (before, after), strict=True):
         report(name, rows)
         for category in ("single", "multi_document", "expansion"):
             report(category, [r for r in rows if r["category"] == category])
         print("joint misses", [r["id"] for r in rows if r["available"] and not r["joint"]])
-    if expansion:
+    if args.expansion:
         for rows in (before, after):
             report(
                 "Shared questions",
                 [r for r, (a, _) in zip(rows, pairs, strict=True) if a["available"]],
             )
-    else:
+    elif not args.advanced:
         ids = [r["id"] for r in after if r["category"] == "expansion"]
         for tag in ("v1", "v2"):
             controls = read(DATA / "results" / f"controls-{tag}.jsonl")

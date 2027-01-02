@@ -35,15 +35,16 @@ function orbitaDev(orbitaTarget: string): Plugin {
                 .split('\n')
                 .map((line) => JSON.parse(line))
             }
-            const [questions, base, expanded, improved] = await Promise.all(
+            const [questions, base, expanded, improved, advanced] = await Promise.all(
               [
                 'questions.jsonl',
                 'results/150.jsonl',
                 'results/188.jsonl',
                 'results/188-v2.jsonl',
+                'results/988-v2.jsonl',
               ].map(read),
             )
-            res.end(JSON.stringify({ questions, base, expanded, improved }))
+            res.end(JSON.stringify({ questions, base, expanded, improved, advanced }))
             return
           }
           if (req.url !== '/session') {

@@ -16,16 +16,17 @@ test('Локальные ответы, источники, сравнение д
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  const docs = page.getByRole('button', { name: /Документы.*188/ })
+  const docs = page.getByRole('button', { name: /Документы.*(188|988)/ })
   await expect(docs).toBeVisible({ timeout: 12000 })
   await expect(page.locator('.demo-badge')).toContainText('Qwen3')
   await expect(page.locator('.suggestion')).toHaveCount(3)
+  const advanced = (await docs.innerText()).includes('988')
   const seen = new Set<string>()
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (advanced ? 12 : 8); i++) {
     for (const text of await page.locator('.suggestion').allTextContents()) seen.add(text)
     await button('Обновить').click()
   }
-  expect(seen.size).toBe(24)
+  expect(seen.size).toBe(advanced ? 36 : 24)
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: info.outputPath('orbita.png') })
   await page.locator('.suggestion').filter({ hasText: 'суточные' }).click()
@@ -37,7 +38,7 @@ test('Локальные ответы, источники, сравнение д
   await expect(page.getByRole('dialog')).toContainText('Версия 2')
   await page.keyboard.press('Escape')
   await page.locator('.new-chat').click()
-  await page.locator('.suggestion').filter({ hasText: 'бюджеты на обучение' }).click()
+  await page.locator('.suggestion').filter({ hasText: 'два годовых лимита' }).click()
   await button('Отправить').click()
   await expect(page.locator('.answer')).toContainText('900', { timeout: 15000 })
   await expect(page.locator('.answer')).toContainText('250')
@@ -45,7 +46,19 @@ test('Локальные ответы, источники, сравнение д
     await expect(page.locator('.source-button').filter({ hasText: file }).first()).toBeVisible()
   }
   await docs.click()
-  await expect(page.locator('.doc-row')).toHaveCount(188)
+  await expect(page.locator('.doc-row')).toHaveCount(advanced ? 988 : 188)
+  if (advanced) {
+    await page.getByLabel('Раздел базы').selectOption('advanced')
+    await expect(page.locator('.doc-row')).toHaveCount(800)
+    await page.getByLabel('Раздел базы').selectOption('SET')
+    await expect(page.locator('.doc-row')).toHaveCount(80)
+    await page.getByLabel('Поиск по названию').fill('SET-01')
+    await expect(page.locator('.doc-row')).toHaveCount(8)
+    await page.screenshot({ path: info.outputPath('advanced.png') })
+    await page.locator('.doc-row').filter({ hasText: 'SET-013' }).click()
+    await expect(page.getByRole('dialog')).toContainText('SET-B8740')
+    await page.keyboard.press('Escape')
+  }
   await expect(button('Добавить документ')).toHaveCount(0)
   await button('Лаборатория').click()
   await expect(page.locator('.page summary')).toHaveCount(200)
@@ -60,6 +73,10 @@ test('Локальные ответы, источники, сравнение д
   await page.setViewportSize({ width: 1440, height: 1180 })
   await page.screenshot({ path: info.outputPath('comparison.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 900 })
+  if (advanced) {
+    await page.getByLabel('Сравнить прогоны').selectOption('advanced')
+    await expect(page.locator('.page details section').nth(1)).toContainText('988 документов')
+  }
   await page.getByLabel('Сравнить прогоны').selectOption('corpus')
   await page.getByLabel('Поиск по вопросам').clear()
   await page.getByLabel('Набор вопросов').selectOption('new')

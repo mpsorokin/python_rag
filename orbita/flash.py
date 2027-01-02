@@ -6,7 +6,7 @@ import subprocess
 from contextlib import closing
 
 from dotenv import dotenv_values
-from seed import HERE, corpus, listing, require, session
+from seed import HERE, listing, require, session, snapshot_size
 
 COMPOSE = [
     "docker",
@@ -36,12 +36,7 @@ def run(enable):
                 "MINIMAX_API_KEY"
             )
             require(key and key.strip(), "Set MINIMAX_API_KEY in .env or in the environment")
-            docs = listing(c, root)
-            require(
-                {n: d["sha256"] for n, d in docs.items()}
-                == {n: d["sha256"] for n, d in corpus(188).items()},
-                "Expected only the published Orbita files",
-            )
+            snapshot_size(listing(c, root))
             env["ORBITA_MINIMAX_API_KEY"] = key
             subprocess.run(  # noqa: S603
                 [*COMPOSE, "up", "-d", "--wait", "--no-deps", "flash"],

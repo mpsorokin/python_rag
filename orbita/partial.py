@@ -5,7 +5,7 @@ from collections import Counter
 from contextlib import closing
 
 from bench import labels, published
-from seed import CONFIG, DATA, listing, post, read, require, session
+from seed import CONFIG, DATA, listing, post, read, require, session, snapshot_size
 
 
 def run():
@@ -13,8 +13,9 @@ def run():
     with closing(c):
         ws = c.get(root).raise_for_status().json()
         require(CONFIG.items() <= ws["settings"].items(), "Unexpected settings")
-        chunks = published(c, root, 188)
         docs = listing(c, root)
+        size = snapshot_size(docs)
+        chunks = published(c, root, size)
         rows = []
         for q in read(DATA / "questions.jsonl"):
             if len(q["evidence"]) != 2:
@@ -43,7 +44,8 @@ def run():
             "Index changed",
         )
         print(Counter(r["status"] for r in rows), sum(r["supported"] for r in rows), "cited")
-        path = DATA / "results/partial-v2.jsonl"
+        suffix = "-988" if size == 988 else ""
+        path = DATA / "results" / f"partial-v2{suffix}.jsonl"
         path.write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
             encoding="utf-8",

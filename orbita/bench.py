@@ -135,7 +135,7 @@ def run(size, restart=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("size", type=int, choices=(150, 188))
+    parser.add_argument("size", type=int, choices=(150, 188, 988))
     parser.add_argument("--restart", action="store_true", help="Discard this stage's checkpoint")
     args = parser.parse_args()
     run(args.size, args.restart)

@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useHub } from './hub'
+import { localMode } from './orbita'
 import { admin, processing, type Doc } from './types'
 import { date, ErrorBox, formatSize, Loading, Modal, Page, Tabs } from './ui'
 
@@ -35,10 +36,41 @@ function Status({ doc }: { doc: Doc }) {
     </span>
   )
 }
+const sections = [
+  ['SET', 'Взаиморасчёты'],
+  ['WH', 'Управление запасами'],
+  ['LOG', 'Доставка'],
+  ['CAT', 'Товарная витрина'],
+  ['PRM', 'Программы продвижения'],
+  ['RET', 'Обратная логистика'],
+  ['BIZ', 'Кабинет продавца'],
+  ['DAT', 'Аналитические продукты'],
+  ['INT', 'Партнёрские интеграции'],
+  ['PPL', 'Внутренние сервисы'],
+] as const
+
 export function Documents() {
   const { api, workspace, docs, docsLoading, docsError, openDoc, upload, go } = useHub()
   const [filter, setFilter] = useState('')
-  const list = docs.filter((d) => d.filename.toLowerCase().includes(filter.toLowerCase()))
+  const [section, setSection] = useState('')
+  const collections =
+    localMode && !api.demo && workspace.name === 'Орбита · База знаний'
+      ? sections
+          .map(([prefix, label]) => ({
+            prefix,
+            label,
+            count: docs.filter((doc) => doc.filename.startsWith(prefix + '-')).length,
+          }))
+          .filter(({ count }) => count)
+      : []
+  const query = filter.toLowerCase().trim()
+  const list = docs.filter((d) => {
+    if (!d.filename.toLowerCase().includes(query)) return false
+    if (!section || !collections.length) return true
+    if (section === 'advanced')
+      return collections.some(({ prefix }) => d.filename.startsWith(prefix + '-'))
+    return d.filename.startsWith(section + '-')
+  })
   return (
     <Page
       title="Документы"
@@ -65,6 +97,24 @@ export function Documents() {
             onChange={(e) => setFilter(e.target.value)}
           />
         </div>
+        {collections.length > 0 && (
+          <select
+            className="w-full sm:w-auto sm:max-w-64"
+            aria-label="Раздел базы"
+            value={section}
+            onChange={(e) => setSection(e.target.value)}
+          >
+            <option value="">Все разделы · {docs.length}</option>
+            <option value="advanced">
+              Все кейсы · {collections.reduce((total, row) => total + row.count, 0)}
+            </option>
+            {collections.map(({ prefix, label, count }) => (
+              <option value={prefix} key={prefix}>
+                {label} · {count}
+              </option>
+            ))}
+          </select>
+        )}
         <button className="secondary" onClick={() => go('search')}>
           Поиск по тексту
           <ArrowUpRight />

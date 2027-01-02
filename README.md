@@ -4,7 +4,7 @@ KnowledgeHub is a FastAPI service for asking questions about a workspace's docum
 
 By default the backend accepts a substantive answer only if it cites at least one passage supplied to the model. **A valid citation ID does not guarantee that the passage supports the claim.** Check the returned excerpt and the original source.
 
-[React and Tailwind client](frontend/README.md) · [Local Orbita setup](orbita/README.md) · [RAG v1 and v2 on the same 200 questions](docs/orbita-rag-v2.md) · [Original corpus expansion](docs/orbita-rag.md)
+[React and Tailwind client](frontend/README.md) · [Local Orbita setup](orbita/README.md) · [988 documents and retrieval results](docs/orbita-advanced.md) · [RAG v1 and v2 on the same 200 questions](docs/orbita-rag-v2.md) · [Original corpus expansion](docs/orbita-rag.md)
 
 ## Architecture
 

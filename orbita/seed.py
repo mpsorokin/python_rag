@@ -1,4 +1,4 @@
-"""Create and verify the two Orbita snapshots using the public local FastAPI endpoints."""
+"""Create and verify the Orbita snapshots using the public local FastAPI endpoints."""
 
 import argparse
 import hashlib
@@ -57,6 +57,16 @@ def corpus(stage):
         len(rows) == len({r["file"] for r in rows}) == len({r["sha256"] for r in rows}) == 188,
         "manifest mismatch",
     )
+    if stage == 988:
+        extra = read(DATA / "advanced-manifest.jsonl")
+        require(
+            len(extra) == 800
+            and all(r["stage"] == "advanced" and r["file"].endswith(".md") for r in extra),
+            "Expected 800 additional Markdown documents",
+        )
+        rows += extra
+        for key in ("id", "file", "sha256"):
+            require(len({r[key] for r in rows}) == stage, f"Duplicate {key}")
     selected = {}
     for item in rows:
         if stage == 150 and item["stage"] != "base":
@@ -116,7 +126,8 @@ def session(create=False):
 
 def listing(c, root):
     result = {}
-    for p in range(1, 4):
+    p = 1
+    while True:
         response = (
             c.get(root + "/documents", params={"page_size": 100, "page": p})
             .raise_for_status()
@@ -125,7 +136,19 @@ def listing(c, root):
         result.update({doc["filename"]: doc for doc in response["items"]})
         if len(result) == response["total"]:
             return result
-    raise RuntimeError("Unexpected number of documents")
+        require(p * 100 == len(result) < response["total"], "Inconsistent document pages")
+        p += 1
+
+
+def snapshot_size(docs):
+    size = len(docs)
+    require(size in (188, 988), "Expected a complete Orbita snapshot")
+    require(
+        {name: doc["sha256"] for name, doc in docs.items()}
+        == {name: item["sha256"] for name, item in corpus(size).items()},
+        "Unexpected document inventory",
+    )
+    return size
 
 
 def wait_ready(c, root, expected):
@@ -144,7 +167,7 @@ def wait_ready(c, root, expected):
             last = ready
         if ready == expected:
             return docs
-        time.sleep(2)
+        time.sleep(6 if expected > 300 else 2)
     raise RuntimeError("Timed out waiting for indexing")
 
 
@@ -184,15 +207,19 @@ def totals(c, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=["base", "expand", "reindex", "check"])
+    parser.add_argument("step", choices=["base", "expand", "advanced", "reindex", "check"])
     args = parser.parse_args()
-    size = 150 if args.step == "base" else 188
-    files = corpus(size)
     c, root = session(args.step == "base")
     with closing(c):
-        if args.step in ("base", "expand"):
-            if args.step == "expand":
-                require(set(corpus(150)) <= set(listing(c, root)), "Missing initial corpus")
+        if args.step in ("check", "reindex"):
+            size = snapshot_size(listing(c, root))
+        else:
+            size = {"base": 150, "expand": 188, "advanced": 988}[args.step]
+        files = corpus(size)
+        if args.step in ("base", "expand", "advanced"):
+            if args.step != "base":
+                prior = 150 if args.step == "expand" else 188
+                require(set(corpus(prior)) <= set(listing(c, root)), "Missing initial corpus")
             docs = publish(c, root, files)
         else:
             docs = wait_ready(c, root, size)
@@ -207,7 +234,7 @@ def main():
                 post(c, f"/documents/{doc['id']}/reindex")
                 if index % 25 == 0:
                     print("Submitted", index, flush=True)
-            docs = wait_ready(c, root, 188)
+            docs = wait_ready(c, root, size)
             latest = versions(c, docs)
             require(all(latest[k] > v[k] for k in v), "A version did not advance")
             seconds = round(time.monotonic() - start, 1)
@@ -224,9 +251,10 @@ def main():
         if args.step == "reindex":
             info["reindex_seconds"] = seconds
         save(LOCAL / (args.step + ".json"), info)
-        if args.step in ("base", "expand", "reindex"):
+        if args.step != "check":
             (DATA / "results").mkdir(exist_ok=True)
-            save(DATA / "results" / (args.step + ".json"), info)
+            label = "reindex-988" if args.step == "reindex" and size == 988 else args.step
+            save(DATA / "results" / (label + ".json"), info)
         print(info, flush=True)
 
 
