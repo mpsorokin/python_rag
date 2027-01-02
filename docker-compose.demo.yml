@@ -1,0 +1,27 @@
+# Use with docker-compose.yml and --env-file .env.example. Keep the demo on loopback.
+x-demo: &demo
+  image: knowledgehub-ai:demo
+  environment:
+    ENVIRONMENT: development
+    EMBEDDING_PROVIDER: fake
+    LLM_ANSWER_MODEL: fake
+    LLM_UTILITY_MODEL: fake
+    LLM_FALLBACK_MODELS: ""
+    LLM_BUDGET_MODEL: ""
+    MINIMAX_API_KEY: ""
+    OPENAI_API_KEY: ""
+    VOYAGE_API_KEY: ""
+
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  s3:
+    ports: !reset []
+  init: *demo
+  worker: *demo
+  beat: *demo
+  api:
+    <<: *demo
+    ports: !override ["127.0.0.1:18082:8000"]

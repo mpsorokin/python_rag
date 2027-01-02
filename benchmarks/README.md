@@ -4,7 +4,7 @@
 
 ## 2027-01-02 · Beacon v1
 
-The five reports below use the same ten fictional documents. Times are UTC. Each report includes provider and retrieval settings, category means, eligible question counts, uncertainty intervals, a source fingerprint and a JSON configuration. The 40 held-out questions remain unused.
+The six reports below use the same ten fictional documents. Times are UTC. Each report includes provider and retrieval settings, category means, eligible question counts, uncertainty intervals, a source fingerprint and a JSON configuration. The 40 held-out questions remain unused.
 
 | Start | Run | Model and effort | Work | Result | Metered USD |
 |---|---|---|---|---|---:|
@@ -13,6 +13,7 @@ The five reports below use the same ten fictional documents. Times are UTC. Each
 | 08:55:35 | [Retrieval sweep](2027-01-02/085535-keyword-98233573.md) | PostgreSQL full-text search only | 9 variants × 60 questions | 87.94% Recall@5 in each variant | 0 |
 | 08:55:54 | [Development comparison](2027-01-02/085554-keyword-dev-c5047d70.md) | MiniMax-M3.1-Flash, medium | 60 questions, 46 judged | 57 correct answer-or-refuse decisions | 0.018125 |
 | 09:04:22 | [Comparison with low and medium](2027-01-02/090422-keyword-dev-1c2a7f32.md) | MiniMax-M3.1-Flash, high | 60 questions, 46 judged | 57 correct answer-or-refuse decisions | 0.019628 |
+| 10:46:35 | [Retrieval verification](2027-01-02/104635-keyword-aaaa06c2.md) | PostgreSQL full-text search only | 9 variants × 60 questions | All 540 rows matched the earlier sweep on Recall@5, Precision@5, MRR and nDCG@5 | 0 |
 
 ### Does additional reasoning help?
 
@@ -68,10 +69,10 @@ By default each command writes an English Markdown report and a matching configu
 To replay the offline sweep with the recorded settings, start PostgreSQL and run the following command.
 
 ```bash
-uv run python -m scripts.evaluate --temporary --config benchmarks/2027-01-02/085535-keyword-98233573.json
+uv run python -m scripts.evaluate --temporary --config benchmarks/2027-01-02/104635-keyword-aaaa06c2.json
 ```
 
-Strict replay checks the source, dataset and settings. The low-effort run predates the change to the default effort. To repeat any of the three protocols on current code, set both effort variables to the desired level for a single command. Live runs consume quota. Use a fresh output filename to keep earlier measurements.
+Strict replay checks the source, dataset and settings, including `MINIMAX_RPM=100` for this snapshot. Earlier archives predate changes to budgeting and provider limits. For a new run after code changes use `--config datasets/eval/v1/keyword.json`. The low-effort run predates the change to the default effort. To repeat any of the three protocols on current code, set both effort variables to the desired level for a single command. Live runs consume quota. Use a fresh output filename to keep earlier measurements.
 
 ```bash
 LLM_ANSWER_EFFORT=high LLM_UTILITY_EFFORT=high uv run python -m scripts.evaluate \

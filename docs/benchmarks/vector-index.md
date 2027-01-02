@@ -35,7 +35,7 @@ The index benchmark measures client round trips to PostgreSQL over loopback, inc
 
 In a separate disposable database with migration `0003`, the same 10,000 passages were assigned to 614 published documents in one workspace. The third held-out passage supplied the query vector through a test provider. All ten hits for this passage about a hygrometer came from the corresponding article. The application SQL used `ix_document_chunks_embedding` followed by `ix_documents_current_version_id` and took 1.311 ms in one warm plan. The composite foreign keys make a join on the current version ID sufficient. Joining again on document ID led the planner to underestimate the number of eligible chunks.
 
-[pgvector filtering](https://github.com/pgvector/pgvector#filtering) can discard candidates after the index scan. The API sets `hnsw.iterative_scan = strict_order` locally. If the result is short, an exact sort repeats the same eligibility checks. A separate integration test checks the default top five for six eligible chunks alongside 1,001 closer chunks from another workspace.
+[pgvector filtering](https://github.com/pgvector/pgvector#filtering) can discard candidates after the index scan. The API sets `hnsw.iterative_scan = strict_order` locally. If the result is short, an exact sort repeats the same eligibility checks. A separate integration test [checks a configured top five](../../tests/integration/test_search.py) for six eligible chunks alongside 1,001 closer chunks from another workspace.
 
 ## Reproduce
 

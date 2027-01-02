@@ -1,6 +1,18 @@
 # Evaluation of Beacon v1
 
-**Decision on A → D remains open.** No embedding API key was available. Retrieval used PostgreSQL full-text search throughout. The answer comparison uses MiniMax-M3.1-Flash. These results give no estimate of the additional cost, latency or answer quality of rewriting and reranking on hybrid search. Keep the current defaults until the paired A–D runs are available. The 40 held-out questions have not been run.
+**Decision on A → D remains open.** No embedding API key was available. All quality figures below use PostgreSQL full-text search. The answer comparison uses MiniMax-M3.1-Flash. These results give no estimate of the additional cost, latency or answer quality of rewriting and reranking on hybrid search. Keep the current defaults until the paired A–D runs are available. The 40 held-out questions have not been run.
+
+## Verification on the current code
+
+A [second offline sweep](../benchmarks/2027-01-02/104635-keyword-aaaa06c2.md) reproduced Recall@5, Precision@5, MRR and nDCG@5 for each of the 540 question and variant pairs. The application digest, workspace budget fields and rate limit have changed since the first sweep. Use the [new configuration](../benchmarks/2027-01-02/104635-keyword-aaaa06c2.json) for strict replay. Timings below remain the original observations.
+
+A separate development check exercised the [A–D runner](../app/modules/evaluations/runner.py) inside the [demo stack](../README.md#try-the-demo-without-api-keys). All 240 rows completed without a degraded stage or provider charges. The fake embeddings are deterministic hashes, and the answer model and judge use lexical rules. This checks execution only. The [cost report](cost.md) separates measured keyword costs from hypothetical A–D volumes.
+
+To repeat that check, replace WORKSPACE_ID with the UUID printed in step 1 of the demo. This command targets the fake stack only. The JSON file lives inside its API container.
+
+```bash
+docker compose --env-file .env.example -p knowledgehub-demo -f docker-compose.yml -f docker-compose.demo.yml exec -T api python -m scripts.evaluate --workspace WORKSPACE_ID --suite dev --budget-usd 0.01 --output /tmp/demo-dev.json
+```
 
 ## MiniMax-M3.1-Flash on 60 development questions
 

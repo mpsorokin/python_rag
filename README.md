@@ -1,18 +1,44 @@
 # KnowledgeHub AI
 
-A question answering service for corporate documentation: users upload documents to their workspace and get answers with links to the sources.
+KnowledgeHub is a FastAPI service for asking questions about a workspace's documents. Upload a file, search it by meaning or keywords, then ask a question in a private chat or over a streaming HTTP connection.
 
-Users can register, manage workspace access, upload documents, search their contents by meaning and keywords and ask questions. Every answer cites passages that the backend has checked against the retrieved context, or the service says that the documents do not contain the answer.
+By default the backend accepts a substantive answer only if it cites at least one passage supplied to the model. **A valid citation ID does not guarantee that the passage supports the claim.** Check the returned excerpt and the original source.
+
+## Architecture
+
+The API authenticates users and checks workspace membership in PostgreSQL. Uploaded files go to S3. Celery workers parse and embed them, then publish each finished version in one transaction. Searches combine pgvector and PostgreSQL full-text results by rank. An optional reranker reorders candidates before generation. Redis carries jobs, caches and rate limits.
+
+[Component, ER and sequence diagrams](docs/architecture.md) · [Decision records](docs/adr/README.md) · [Security](docs/security.md) · [Evaluation](docs/evaluation-report.md) · [Costs](docs/cost.md) · [Защита и 45 вопросов](docs/defense.md)
 
 ## Getting started
 
-Docker is required.
+Run commands from the repository root with Docker and a recent Docker Compose plugin supporting `!override`. The first build needs internet access to download images, packages and the tokenizer vocabulary.
+
+### Try the demo without API keys
+
+This separate Compose project uses its own volumes, the example environment and only one host port. It leaves the development stack and local `.env` untouched. Run these commands in Bash or PowerShell.
+
+```bash
+docker compose --env-file .env.example -p knowledgehub-demo -f docker-compose.yml -f docker-compose.demo.yml up -d --build --wait api
+docker compose --env-file .env.example -p knowledgehub-demo -f docker-compose.yml -f docker-compose.demo.yml exec -T api python -m scripts.seed_demo
+```
+
+Expect two uploads to reach `ready`, a quoted JWT lifetime of 15 minutes, an `insufficient_context` refusal, a reply naming Pier 7 despite an injected instruction, two outsider 404s and `Demo passed`. Each run creates fresh accounts and a workspace. [Swagger UI](http://127.0.0.1:18082/docs) and [readiness](http://127.0.0.1:18082/health/ready) are on port 18082. For a guided run, replace `exec -T api python -m scripts.seed_demo` with `exec api python -m scripts.seed_demo --step`.
+
+The demo uses real storage, queues and keyword search with [fake providers](app/providers/llm/fake.py). It exercises application behavior. It cannot measure semantic search quality or a live model's resistance to injection. If indexing stalls, inspect `logs worker init` with the same Compose options. Stop the demo with the command below. Add `--volumes` only to discard all demo data.
+
+```bash
+docker compose --env-file .env.example -p knowledgehub-demo -f docker-compose.yml -f docker-compose.demo.yml down
+```
+
+### Run with cloud providers
 
 For a single-host deployment, follow the [production, shutdown and recovery guide](docs/deployment.md).
 
 ```bash
-cp .env.example .env
-# Configure an embedding provider and MINIMAX_API_KEY in .env first.
+# Only create .env if it does not exist. PowerShell users can use Copy-Item.
+cp -n .env.example .env
+# Set MINIMAX_API_KEY and OPENAI_API_KEY in .env, or use Voyage as described below.
 docker compose up -d --build --wait api
 ```
 
@@ -132,7 +158,7 @@ Three workspace settings control `/search`, `/retrieve` and `/ask` alike. An `ow
 - **Reranking** works on `retrieval_top_k` candidates even if the request asks for fewer. Chunks that the model leaves out follow in their previous order.
 - **Rewriting** affects only the search. The reranker and the answer use the original question. Names and codes that the model drops are added back.
 
-If reranking or rewriting fails or exceeds `RERANK_TIMEOUT_SECONDS` or `REWRITE_TIMEOUT_SECONDS`, the search continues without it. The response then lists the step in `degraded`, and the result is cached for only 10 seconds. Both steps are recorded in `llm_usage` as `rerank` and `rewrite`. A call cut off by the timeout is missing there, because its token count never arrives.
+If reranking or rewriting fails or exceeds `RERANK_TIMEOUT_SECONDS` or `REWRITE_TIMEOUT_SECONDS`, the search continues without it. The response lists the step in `degraded`, and the result is cached for only 10 seconds. Usage records identify the steps as `rerank` and `rewrite`. When a timeout interrupts generation before usage arrives, the service estimates token counts and marks the record `estimated`.
 
 Send the same request to `POST /workspaces/{workspace_id}/retrieve` for diagnostics: the search mode, `rewritten_query`, the position of each chunk after every stage in `ranks`, stage durations in `timings_ms`, the effective model and the `exact_fallback` flag. The flag means that vector search found fewer chunks than it needed and repeated the query with exact ordering. See the [comparison of search configurations](docs/benchmarks/retrieval.md) and the [pgvector measurements](docs/benchmarks/vector-index.md).
 
@@ -151,7 +177,7 @@ docker compose run --rm --no-deps api python -m scripts.reindex_workspace <works
 docker compose up -d --wait api
 ```
 
-The operator command reads published files from storage, reuses their chunk settings and may incur API charges. It stages new versions, then updates every pointer, the model and the index version in one transaction. Failure leaves the previous versions in place. A running API configured for a different model returns `409 embedding_model_mismatch` on search. Restart it with the matching configuration. For a single document on the same model, use `POST /documents/{document_id}/reindex` instead.
+The operator command reads published files from storage, reuses their chunk settings and may incur API charges. It stages new versions, then updates every pointer, the model and the index version in one transaction. Failure leaves the previous versions in place. A running API configured for a different model returns `409 embedding_model_mismatch` on vector and hybrid search. Restart it with the matching configuration. For a single document on the same model, use `POST /documents/{document_id}/reindex` instead.
 
 ## Questions and answers
 
@@ -194,7 +220,7 @@ One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history,
 
 ### Private conversations
 
-Apply migration `0006` with `uv run alembic upgrade head`. Every workspace member can create chats. Only their author with active membership can read or change them. Other users receive `404`, including workspace owners.
+For an existing development database, run `uv run alembic upgrade head`. Every workspace member can create chats. Only their author with active membership can read or change them. Other users receive `404`, including workspace owners.
 
 | Request under `/api/v1` | Action |
 |---|---|
@@ -233,16 +259,36 @@ See the [comparison of answer models](docs/benchmarks/answer-models.md).
 
 ## Evaluation
 
+### Results and limitations
+
+[Beacon v1](docs/evaluation-report.md) has 100 bilingual questions. On the 60 development questions, **keyword retrieval with no reranking or rewriting** and MiniMax-M3.1-Flash at medium effort produced the following results. This differs from the default hybrid service.
+
+| Metric | Observed | Target |
+|---|---:|---:|
+| Recall@5 on 47 answerable questions | 87.94% | ≥80% |
+| Faithfulness on 46 judged answers | 93.48% | ≥90% |
+| Citation accuracy | **93.48%** | ≥95% |
+| Correct answer-or-refuse decisions | 57/60 (95%) | ≥90% |
+| First visible token / complete answer, p95 | 2.948 / 3.122 s | ≤3 / ≤15 s |
+
+The [540-search rerun](benchmarks/2027-01-02/104635-keyword-aaaa06c2.md) reproduced the earlier retrieval scores. Recall@5 fell to 69.4% on multi-document questions. The same model family generated and judged answers. Human calibration and the live A–D comparison remain open. The 40 held-out questions are untouched.
+
+The [load tests](docs/benchmarks/performance.md) also missed two targets. Hybrid p95 reached **846–915 ms** on 100,000 chunks with precomputed query vectors (target 500 ms). In a separate 12-question live keyword run with reranking, first-token p95 was **4.02 s** (target 3 s). The 20-user concurrency test used a stub.
+
+The medium keyword run cost **$0.158 per 1,000 questions** excluding judging. See the [A–D cost forecast](docs/cost.md) for a fixed-token scenario. Live A–D prices and quality require a real embedding key. Provider outages, quota limits and document language can affect results. Scanned PDFs require OCR before upload.
+
+### Run an experiment
+
 See the [benchmark history](benchmarks/README.md) for dated model comparisons, costs and replay configurations. Run `uv run python -m scripts.evaluation_report evaluation.json` without `--output` to archive a report and its configuration in the root `benchmarks/` folder.
 
-The [v1 report](docs/evaluation-report.md) covers a fictional bilingual corpus of ten documents and 100 questions. Run the offline search experiment from a development checkout with local PostgreSQL running and the same database privileges as integration tests.
+The [v1 report](docs/evaluation-report.md) covers a fictional bilingual corpus of ten documents and 100 questions. Run the offline search experiment from a [development checkout](#development) with local PostgreSQL running, the tokenizer cached and the same database privileges as integration tests.
 
 ```bash
 uv run python -m scripts.evaluate --temporary --config datasets/eval/v1/keyword.json
 uv run python -m scripts.evaluation_report evaluation.json --output summary.md
 ```
 
-The first command creates and drops a disposable database. It makes no provider calls. The [full recorded configuration](benchmarks/2027-01-02/085535-keyword-98233573.json) can replace the short preset for strict replay on the same source tree.
+The first command creates and drops a disposable database. It makes no provider calls. The [full recorded configuration](benchmarks/2027-01-02/104635-keyword-aaaa06c2.json) can replace the short preset for strict replay on the same source tree.
 
 | Suite | Split | Work |
 |---|---|---|
@@ -255,7 +301,7 @@ The first command creates and drops a disposable database. It makes no provider 
 
 **Live runs consume quota and can incur charges.** The default answer and utility model is MiniMax-M3.1-Flash with medium effort. The utility model also judges answers. Use an appropriate pay-as-you-go key for batch evaluation. Vector runs additionally require an OpenAI or Voyage embedding key. Application caches and fallback models are disabled. The provider may still bill cached input at its own rate.
 
-For durable runs apply migration `0007`, start Redis and use an existing workspace. The CLI runs inline. In containers, set `GIT_COMMIT` to the build revision before starting Compose. Without Git metadata the commit field is `unknown`. Each configuration also includes a source digest. The following commands illustrate a billed smoke run with a USD 0.05 ceiling, resumption and replay of the saved settings.
+For durable runs apply migrations through `head`, start Redis and use an existing workspace. The CLI runs inline. In containers, set `GIT_COMMIT` to the build revision before starting Compose. Without Git metadata the commit field is `unknown`. Each configuration also includes a source digest. The following commands illustrate a billed smoke run with a USD 0.05 ceiling, resumption and replay of the saved settings.
 
 ```bash
 uv run alembic upgrade head
@@ -285,8 +331,8 @@ Requests are limited by IP, email, user and workspace. A rejected request gets 4
 
 | Method and path | What it returns |
 |---|---|
-| `GET /workspaces/{id}/usage?from&to` | Calls, tokens and cost by day, model and operation, with the state of the daily and monthly limits |
-| `GET /workspaces/{id}/analytics?from&to` | Latency by day, model and operation, chat replies by status, feedback and storage |
+| `GET /api/v1/workspaces/{id}/usage?from&to` | Calls, tokens and cost by day, model and operation, with the state of the daily and monthly limits |
+| `GET /api/v1/workspaces/{id}/analytics?from&to` | Latency by day, model and operation, chat replies by status, feedback and storage |
 | `GET /metrics` | Prometheus metrics of the API. Needs `METRICS_TOKEN` and must not be reachable from outside |
 
 Both reports are for owners and admins and cover up to 92 days in UTC. Owners can lower the spending limits in the workspace settings:
@@ -297,7 +343,7 @@ Both reports are for owners and admins and cover up to 92 days in UTC. Owners ca
 
 After this limit `reject` returns 402 `budget_exceeded`. `cheaper_model` continues with `LLM_BUDGET_MODEL` until the limit of the platform. Without that variable it also rejects.
 
-Each question ends with one `rag_pipeline_completed` log record: the duration of every stage, retrieved and selected chunks, tokens and status. In Prometheus the same stages show where the time goes:
+Each call to the answer pipeline ends with one `rag_pipeline_completed` log record: the duration of every stage, retrieved and selected chunks, tokens and status. In Prometheus the same stages show where the time goes:
 
 ```promql
 histogram_quantile(0.95, sum by (stage, le) (rate(rag_stage_duration_seconds_bucket[5m])))
@@ -308,6 +354,8 @@ Measured latencies and limits under load are in [docs/benchmarks/performance.md]
 **The default `MINIMAX_RPM=100` is half of the documented account limit**, because an M Plan key may allow less: in one test about 45 requests within 20 seconds led to a rejection. With reranking on, 100 calls are about 50 questions per minute. Lower the value if `llm_provider_failed` with `llm_rate_limited` appears in the log.
 
 ## Development
+
+If you started with the standalone demo, create a local `.env` from `.env.example` for host development. Use the [cloud settings](#run-with-cloud-providers) or set `EMBEDDING_PROVIDER=fake`, `LLM_ANSWER_MODEL=fake`, `LLM_UTILITY_MODEL=fake` and an empty `LLM_FALLBACK_MODELS` for local tests.
 
 [uv](https://docs.astral.sh/uv/) is required. It installs Python 3.12 automatically.
 

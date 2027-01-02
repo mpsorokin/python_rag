@@ -1,6 +1,6 @@
 # Performance under load
 
-**Result.** With up to 20 parallel questions the service adds no noticeable delay and returns no errors. Two targets are missed. The first token takes more than 3 seconds at p95, because LLM reranking runs before the answer. Hybrid search exceeds 500 ms on 100,000 chunks, because PostgreSQL has to rank every chunk that contains a common word.
+**Result.** In the stub test with raised rate limits, all 160 requests at 20 concurrent users completed. With provider limits enforced, some requests were rejected. Two targets are missed. The first token takes more than 3 seconds at p95, because LLM reranking runs before the answer. Hybrid search exceeds 500 ms on 100,000 chunks, because PostgreSQL has to rank every chunk that contains a common word.
 
 ## Targets
 
@@ -46,7 +46,7 @@ No request failed. With 15 to 160 answers per row, differences of a second at p9
 
 ### With the limit of a MiniMax account
 
-The runs above lift the outgoing limit to measure the service itself. With the documented 200 calls per minute and 20 users asking without pauses, 130 of 184 questions were answered in 60 seconds, with a first token after 5.7 s p50 and 9.7 s p95. The others failed with `llm_busy` after waiting up to five seconds for a slot. Every question needs two calls, so **one account serves about 100 questions per minute**. This limit is reached long before the limits of the service. When the limit is tight, reranking is skipped first. An M Plan key may allow even fewer calls, so the default is now `MINIMAX_RPM=100`, about 50 questions per minute. That setting was not measured.
+The runs above lift the outgoing limit to measure the service itself. With the test limit of 200 calls per minute and 20 users asking without pauses, 130 of 184 questions were answered in 60 seconds, with a first token after 5.7 s p50 and 9.7 s p95. The others failed with `llm_busy` after waiting up to five seconds for a slot. Every question needs two calls, so **one account serves about 100 questions per minute**. This limit is reached long before the limits of the service. When the limit is tight, reranking is skipped first. An M Plan key may allow even fewer calls, so the default is now `MINIMAX_RPM=100`, about 50 questions per minute. That setting was not measured.
 
 ## 2. Bulk upload
 
@@ -93,7 +93,7 @@ One cold answer was not stored, because reranking had timed out, and took 1.6 s 
 | Returns 503 | `gpt-6-luna` | 200 after 3.7 s p50, 5.1 s max | 200 after 1.8 s p50, 2.9 s max |
 | Never answers | `gpt-6-luna` | 200 after 67 s p50, 68 s max | 200 after 5.1 s p50, 8.6 s max |
 
-Answers through the fallback skip reranking, because utility calls never switch models. 31 seconds after the provider returned, all questions succeeded again.
+Utility calls never switch models. When the primary is unavailable for reranking, retrieval keeps the original order and reports a degraded stage. Fallback for answers is disabled by default and can start only before the first stream event. 31 seconds after the provider returned, all questions succeeded again.
 
 ## Real model
 

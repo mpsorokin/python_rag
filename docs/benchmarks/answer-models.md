@@ -30,7 +30,9 @@ An earlier run stopped at the rate limit of the key. In it, `MiniMax-M4` gave on
 
 About 45 requests within 20 seconds led to error 2062, well below the documented 200 requests per minute. At 20 requests per minute there were no rejections.
 
-## Reproduce
+## Run the benchmark today
+
+The [script](../../benchmarks/llm_models.py) reads the current mini corpus and question file, which have grown since the 20-question measurement. The first command uses the current default effort. Explicit model names select the historical candidate settings. These commands start new measurements and may produce different results.
 
 ```bash
 uv run python -m benchmarks.llm_models --rpm 20  # Configured answer model only

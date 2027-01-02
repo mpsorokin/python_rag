@@ -2,7 +2,7 @@
 
 ## Threats and controls
 
-Checked on 2027-01-02 for stage 10. The tests run on every push.
+[CI](../.github/workflows/ci.yml) runs Ruff, mypy, dependency auditing and secret scanning on pull requests and pushes to main. Run the [test suite](../README.md#development) locally, including [workspace isolation](../tests/integration/test_isolation.py), [request limits](../tests/integration/test_limits.py) and [budgets](../tests/integration/test_budget.py).
 
 | Threat | Control | Evidence |
 |---|---|---|
@@ -32,7 +32,7 @@ Checked on 2027-01-02 for stage 10. The tests run on every push.
 | Spending | $5 a day and $50 a month, UTC | Workspace | 402 `budget_exceeded` |
 | JSON body | 1 MiB | Request | 413 |
 
-Every 429 carries `Retry-After`. Limits are kept in Redis and shared by all API processes. The workspace is only charged after the membership check, so an outsider cannot use up its allowance. **If Redis is unavailable, requests are admitted without limits**, because an outage of the cache should not stop the service. Spending limits do not depend on Redis and still hold. An attacker who knows an email can block its login for a few seconds at a time. This is the price of slowing down password guessing from many addresses.
+Every 429 carries `Retry-After`. Limits are kept in Redis and shared by all API processes. The workspace is only charged after the membership check, so an outsider cannot use up its allowance. **If Redis is unavailable, incoming rate and concurrency checks fail open**, because an outage of the cache should not stop the service. Spending limits do not depend on Redis and still hold. An attacker who knows an email can block its login for a few seconds at a time. This is the price of slowing down password guessing from many addresses.
 
 **Client address.** Uvicorn reads `X-Forwarded-For` only from peers in `FORWARDED_ALLOW_IPS`, which is the local host by default. Behind a reverse proxy, set it to the proxy's address. Otherwise all clients share the limit of one IP. Never use `*` on a port that clients can reach directly, since anyone could then choose their own address. IPv6 clients are counted per /64 network.
 
@@ -40,21 +40,21 @@ Every 429 carries `Retry-After`. Limits are kept in Redis and shared by all API 
 
 ## Spending
 
-Before every paid call the backend reserves its highest possible cost: one token per byte of input and the full output allowance. The reservation and the check run under a lock for the workspace, so parallel requests cannot pass the limit together. The real cost replaces the reservation afterwards. If a client disconnects or a call times out, the cost is estimated from the received text and marked with `estimated`, because the provider bills the call anyway. Attempts that failed and were retried within one call are not recorded.
+For an interactive model call the backend reserves a conservative estimate based on input bytes, framing and the full output allowance. Evaluation reserves a run budget, then meters individual attempts within it. The reservation and the check run under a lock for the workspace, so parallel requests cannot pass the limit together. The real cost replaces the reservation afterwards. If a client disconnects or a call times out, the cost is estimated from the received text and marked with `estimated`, because the provider bills the call anyway. A failed attempt retried inside a single interactive provider operation can go unrecorded. The [evaluation meter](../app/modules/evaluations/meter.py) can retain reservations for attempts lacking exact usage.
 
-The limits from the environment are absolute. The owner can set lower ones with `daily_budget_usd` and `monthly_budget_usd` and choose what follows with `budget_action`: `reject` or `cheaper_model`, which needs `LLM_BUDGET_MODEL`. Query rewriting, reranking and summaries are skipped when the budget is exhausted. A warning `budget_warning` is logged once at 80%, and `GET /usage` shows it as well. Amounts use list prices and can differ from the invoice.
+The limits from the environment are absolute. The owner can set lower ones with `daily_budget_usd` and `monthly_budget_usd` and choose what follows with `budget_action`: `reject` or `cheaper_model`, which needs `LLM_BUDGET_MODEL`. Query rewriting, reranking and summaries are skipped when the budget is exhausted. A warning `budget_warning` is logged once at 80%, and `GET /api/v1/workspaces/{id}/usage` shows it as well. Amounts use list prices and can differ from the invoice.
 
 ## Metrics
 
-`GET /metrics` answers 404 until `METRICS_TOKEN` is set and then requires it as a bearer token. Do not route the path through a public proxy. Labels never contain workspace or user IDs. The counters belong to the API process. Indexing and evaluation run in workers, and their spending is visible in `GET /usage`.
+`GET /metrics` answers 404 until `METRICS_TOKEN` is set and then requires it as a bearer token. Do not route the path through a public proxy. Labels never contain workspace or user IDs. The counters belong to the API process. Indexing and evaluation run in workers, and their spending is visible in `GET /api/v1/workspaces/{id}/usage`.
 
 ## Rendering answers
 
-Answers are Markdown written by a model that has read untrusted documents. An injected instruction can make it produce an image or link whose address contains text from the context. **A client must not load images from answers automatically, and it must show the target of a link before opening it.** Raw HTML in answers must be escaped. The API returns answers unchanged.
+Answers are Markdown written by a model that has read untrusted documents. An injected instruction can make it produce an image or link whose address contains text from the context. **A client must not load images from answers automatically, and it must show the target of a link before opening it.** Raw HTML in answers must be escaped. The API checks citation markers and refusal status but does not sanitize Markdown for display.
 
 ## Document and query handling
 
-A workspace member can search published documents, including with a viewer role. The API checks membership before querying the embedding cache or sending a query to a provider. Searches require matching workspace and embedding model and only return chunks of the current document version.
+A workspace member can search published documents, including with a viewer role. The API checks membership before querying the embedding cache or sending a query to a provider. [Every search](../app/rag/retrieval/base.py) filters by workspace, published version and the workspace embedding model. Vector and hybrid modes also require the configured provider to match that model.
 
 ### External processing
 
@@ -70,6 +70,8 @@ Two search steps use the utility model, which is also MiniMax by default. Rerank
 
 For follow-ups the utility model receives recent messages and the earlier summary to resolve references, including when standalone rewriting is off. The answer model also receives bounded history. A background utility call summarizes older turns. Both history and generated summaries are escaped and treated as untrusted input. Set `TOKEN_BUDGET__HISTORY=0` to omit history and disable summaries.
 
+The [evaluation runner](../app/modules/evaluations/runner.py) uses a separate index over bundled fictional documents. Live runs send evaluation prompts, passages, answers and reference material to the configured providers. Workspace members can read the results. Keep exports and human review files private. The [local demo](../docker-compose.demo.yml) clears cloud keys and selects fake providers for every role.
+
 ### Untrusted documents
 
 Instructions inside a document must not control the model. Passages are placed in separate blocks of the user message, and tags that could close or open a block are escaped. The system prompt tells the model to treat them as data. These measures lower the risk of prompt injection but cannot rule it out. The reranker follows the same rules for its candidates. It returns only numbers from the list, and the backend ignores any others, so a passage that demands the first place can at most change the order of results. The model has no tools and sees a single workspace, so an injected instruction can distort an answer but cannot reach other data.
@@ -80,8 +82,8 @@ Keep keys in the environment or an untracked `.env`. The API returns a sanitized
 
 The original file remains in S3 storage. PostgreSQL holds extracted text, source metadata, embeddings, model names and version pointers. Treat the vectors as sensitive data too. Use a dedicated S3 bucket for each database. Cleanup scans upload keys of the form `workspace UUID/document UUID/version UUID` and removes unreferenced objects older than a day.
 
-Celery messages carry job IDs. The separate Redis cache stores query vectors for 24 hours, workspace settings, rewritten queries and retrieved passages for five minutes and progress for one hour. Keys use digests for questions and filters. Deleting a document immediately changes the search key. Old cached passages may remain until expiration. Protect Redis access and its append-only files accordingly. The API checks membership before every cache lookup and never caches permissions. Complete primary-model answers can remain in Redis for ten minutes under a user-specific key. Cache keys digest the history and question.
+Celery messages carry job IDs. The separate Redis cache stores query vectors for 24 hours, workspace settings, retrieval results including rewritten queries and passages for five minutes (ten seconds after degradation) and progress for one hour. Keys use digests for questions and filters. Deleting a document immediately changes the search key. Old cached passages may remain until expiration. Protect Redis access and its append-only files accordingly. The API checks membership before every cache lookup and never caches permissions. Complete primary-model answers can remain in Redis for ten minutes under a user-specific key. Cache keys digest the history and question.
 
 PostgreSQL also holds private conversations, summaries, feedback, partial replies and citation snapshots. Removing a document leaves earlier quotes and messages in the chat. Deleting the conversation removes those rows. Revoking membership blocks access even to the author's own conversations.
 
-`llm_usage` contains workspace IDs, model and operation names, token counts, costs, timing and timestamps. Rows use the token count reported by the provider. Input includes cached tokens, which are charged at their own price, and output includes reasoning. The cost is calculated from the list price at the time of the call and is not updated later. Model reasoning is discarded and never logged or stored. Embedding costs use the [OpenAI list price](https://developers.openai.com/api/docs/models/text-embedding-3-small) of $0.02 or [Voyage list price](https://docs.voyageai.com/docs/pricing) of $0.06 per million input tokens, before discounts and free quotas. The usage table stores no document text, query strings or API keys.
+`llm_usage` contains workspace IDs, model and operation names, token counts, costs, timing and timestamps. Successful calls use the token count reported by the provider. Interrupted LLM calls can carry estimates. The `estimated` column distinguishes these records. Input includes cached tokens, which are charged at their own price, and output includes reasoning. The cost is calculated from the list price at the time of the call and is not updated later. Model reasoning is discarded and never logged or stored. Embedding costs use the [OpenAI list price](https://developers.openai.com/api/docs/models/text-embedding-3-small) of $0.02 or [Voyage list price](https://docs.voyageai.com/docs/pricing) of $0.06 per million input tokens, before discounts and free quotas. The usage table stores no document text, query strings or API keys.
