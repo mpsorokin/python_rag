@@ -35,9 +35,10 @@ from app.providers.llm.errors import (
     LLMTimeoutError,
     LLMUnavailableError,
 )
-from app.providers.llm.factory import create_llm, create_provider, load_models
+from app.providers.llm.factory import create_llm, create_provider, create_utility_llm, load_models
 from app.providers.llm.fallback import FallbackLLMProvider
 from app.rag.generation import LLMService
+from benchmarks.llm_models import selected_models
 
 MESSAGES = [Message("system", "Be brief"), Message("user", "private question")]
 OPTIONS = GenerationOptions(effort="low", answer_tokens=300, reasoning_tokens=200, temperature=0.1)
@@ -331,11 +332,26 @@ async def test_generate_json_corrects_once_then_gives_up() -> None:
         await ask("not json")
 
 
+async def test_default_llm_is_flash_even_with_an_embedding_key(fake_settings: Settings) -> None:
+    settings = fake_settings.model_copy(
+        update={"minimax_api_key": SecretStr("key"), "openai_api_key": SecretStr("embedding")}
+    )
+    for chain in (create_llm(settings), create_utility_llm(settings, 5)):
+        try:
+            assert [item.name for item, _ in chain._candidates] == ["MiniMax-M3.1-Flash"]
+        finally:
+            await chain.aclose()
+    assert selected_models([], settings) == [("MiniMax-M3.1-Flash", "low")]
+    assert settings.llm_utility_effort == "low"
+
+
 def test_models_without_a_key_are_skipped(fake_settings: Settings) -> None:
-    settings = fake_settings.model_copy(update={"minimax_api_key": SecretStr("key")})
+    settings = fake_settings.model_copy(
+        update={"minimax_api_key": SecretStr("key"), "llm_fallback_models": "gpt-6-luna"}
+    )
     assert create_provider(settings, "gpt-6-luna") is None
     chain = create_llm(settings)
-    assert [item.name for item, _ in chain._candidates] == ["MiniMax-M4", "MiniMax-M3.1-Flash"]
+    assert [item.name for item, _ in chain._candidates] == ["MiniMax-M3.1-Flash"]
     production = fake_settings.model_copy(update={"environment": "production"})
     with pytest.raises(ValueError, match="requires an API key"):
         create_llm(production)

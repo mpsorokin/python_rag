@@ -1,6 +1,6 @@
 # Answer models
 
-**Decision.** Keep `MiniMax-M4` with `effort: low` for answers and `MiniMax-M3.1-Flash` as its fallback. All four candidates passed all 20 questions, so this dataset gives no quality reason to switch. It is too small and too easy to prove that the models are equal.
+**Decision.** Use `MiniMax-M3.1-Flash` with `effort: low` for answers, as for reranking and rewriting, because of its plan limits. It replaced `MiniMax-M4` on 2027-01-02. All four candidates passed all 20 questions, so this dataset gives no quality reason against it. It is too small and too easy to prove that the models are equal.
 
 ## Results
 
@@ -33,8 +33,9 @@ About 45 requests within 20 seconds led to error 2062, well below the documented
 ## Reproduce
 
 ```bash
-uv run python -m benchmarks.llm_models --rpm 20              # All models, about 4 minutes
-uv run python -m benchmarks.llm_models MiniMax-M4 --rpm 20   # One model, about 1 minute
+uv run python -m benchmarks.llm_models --rpm 20  # Configured answer model only
+# Explicit comparison of the four original candidates
+uv run python -m benchmarks.llm_models MiniMax-M4 MiniMax-M3.1-Flash DeepSeek-Flash MiniMax-M3 --rpm 20
 ```
 
 The requests are billed or count against the plan quota of every listed model.

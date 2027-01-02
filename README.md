@@ -35,11 +35,11 @@ Both providers return 1024 coordinates. Each successful API batch records actual
 
 ### Answer models
 
-`MiniMax-M4` writes the answers by default and needs `MINIMAX_API_KEY`. If it is unavailable, rate limited or out of balance, the next model from `LLM_FALLBACK_MODELS` answers instead. `MiniMax-M3.1-Flash` shares the MiniMax key, so it only covers a failure of one model. `gpt-6-luna` covers a failure of the whole platform and joins the chain when `OPENAI_API_KEY` is set. Requests that the model itself rejects are not passed on.
+`MiniMax-M3.1-Flash` with low effort handles answers, streaming, query rewriting, reranking and conversation summaries by default. Set `MINIMAX_API_KEY` to enable it. `LLM_ANSWER_MODEL` selects the answer model and `LLM_UTILITY_MODEL` selects the model for the other tasks.
 
 Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake`, `LLM_UTILITY_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
 
-`LLM_UTILITY_MODEL` (`MiniMax-M3.1-Flash` by default) reranks search results and rewrites queries. It has no fallback, because a search can go on without these steps.
+`LLM_FALLBACK_MODELS` is empty by default. To enable fallback for answers, list model IDs in order, separated by commas. Only models with a configured API key are eligible. Utility calls never switch models.
 
 ## First login and workspace
 
@@ -251,7 +251,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest                        # Requires PostgreSQL, Redis and S3
 uv run pytest -m "not integration"   # Runs without external services
 uv run python -m scripts.quick_eval  # Compares search configurations, calls the embedding API and MiniMax
-uv run python -m benchmarks.llm_models --rpm 20  # Compares answer models, calls MiniMax
+uv run python -m benchmarks.llm_models --rpm 20  # Calls the configured answer model
 uv run pre-commit install            # Run checks before each commit
 ```
 
