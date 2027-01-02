@@ -1,8 +1,10 @@
 """Exercise the production image on two disposable Compose projects, without provider keys."""
 
+import argparse
 import os
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 import time
@@ -105,8 +107,14 @@ def exercise(source: list[str], target: list[str], archive: Path) -> None:
         check_ocr(api, path)
 
 
-def main() -> None:
-    # Ignore all inherited provider settings and local .env files.
+def free_port() -> str:
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        return str(server.getsockname()[1])
+
+
+def prepare_environment(tag: str) -> None:
+    """Ignore all inherited provider settings and local .env files."""
     for name in re.findall(r"\b[A-Z][A-Z0-9_]+\b", Path(COMPOSE).read_text(encoding="utf-8")):
         os.environ.pop(name, None)
     for name in (
@@ -118,27 +126,30 @@ def main() -> None:
     ):
         os.environ[f"PROD_{name}"] = secrets.token_hex(24)
     os.environ.update(
-        IMAGE_TAG="stage11-check",
-        API_PORT="18081",
+        IMAGE_TAG=tag,
+        API_PORT=free_port(),
         OPENAI_API_KEY="offline",
         MINIMAX_API_KEY="offline",
         OPENAI_BASE_URL="http://provider:8080/v1",
         MINIMAX_OPENAI_BASE_URL="http://provider:8080/v1",
         MINIMAX_ANTHROPIC_BASE_URL="http://provider:8080/anthropic",
     )
+
+
+def compose_command(tree: Path, project: str, *files: str) -> list[str]:
+    command = ["docker", "compose", "--env-file", ".env.example", "-p", project]
+    for name in (COMPOSE, "tests/deployment/compose.yml", *files):
+        command += ["-f", str(tree / name)]
+    return command
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tag", help="Tag of the knowledgehub-ai image to check")
+    prepare_environment(parser.parse_args().tag)
     prefix = f"kh-check-{uuid4().hex[:12]}"
-    compose = [
-        "docker",
-        "compose",
-        "--env-file",
-        ".env.example",
-        "-f",
-        COMPOSE,
-        "-f",
-        "tests/deployment/compose.yml",
-        "-p",
-    ]
-    source, target = [*compose, prefix], [*compose, prefix + "-restore"]
+    source = compose_command(Path(), prefix)
+    target = compose_command(Path(), prefix + "-restore")
     with tempfile.TemporaryDirectory() as folder:
         try:
             exercise(source, target, Path(folder) / "snapshot.tar.gz")

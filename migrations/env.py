@@ -30,7 +30,13 @@ def migrate(connection: Connection | None = None) -> None:
 
 
 async def migrate_online() -> None:
-    engine = create_async_engine(url, poolclass=pool.NullPool, hide_parameters=True)
+    engine = create_async_engine(
+        url,
+        poolclass=pool.NullPool,
+        hide_parameters=True,
+        # Fail and roll back instead of queueing every other query behind a blocked ALTER TABLE.
+        connect_args={"server_settings": {"lock_timeout": "5s"}},
+    )
     try:
         async with engine.connect() as connection:
             await connection.run_sync(migrate)

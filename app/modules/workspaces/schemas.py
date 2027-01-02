@@ -28,7 +28,8 @@ BudgetAction = Literal["reject", "cheaper_model"]
 
 
 class WorkspaceSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Stored settings can hold fields of a newer release after a rollback. Ignore them.
+    model_config = ConfigDict(extra="ignore", strict=True)
 
     chunk_strategy: Strategy = ChunkStrategy.STRUCTURE
     chunk_size: ChunkSize = 512
@@ -68,11 +69,15 @@ class WorkspaceSettings(BaseModel):
         return self
 
 
+class NewSettings(WorkspaceSettings):
+    model_config = ConfigDict(extra="forbid")
+
+
 class WorkspaceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Name
-    settings: WorkspaceSettings = Field(default_factory=WorkspaceSettings)
+    settings: NewSettings = Field(default_factory=NewSettings)
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))

@@ -1,0 +1,18 @@
+# TLS edge for docker-compose.proxy.yml. Caddy replaces X-Forwarded-For from clients and
+# flushes text/event-stream without buffering. Do not set flush_interval -1:
+# it would also keep generating paid answers for clients that have disconnected.
+{
+	admin off
+}
+
+{$DOMAIN} {
+	@private path /metrics /metrics/*
+	respond @private 404
+
+	# Above the 25 MiB file limit plus multipart framing. The API applies the exact limits.
+	request_body {
+		max_size 26MiB
+	}
+
+	reverse_proxy api:8000
+}

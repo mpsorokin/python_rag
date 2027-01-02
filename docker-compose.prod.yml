@@ -96,7 +96,7 @@ services:
   postgres:
     <<: *runtime
     mem_limit: 2g
-    image: pgvector/pgvector:1.0.0-pg18
+    image: pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:?}
@@ -111,7 +111,7 @@ services:
 
   redis:
     <<: *runtime
-    image: redis:8-alpine
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     environment:
       REDISCLI_AUTH: ${PROD_REDIS_PASSWORD:?}
     command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass \"$$REDISCLI_AUTH\""]
@@ -124,7 +124,7 @@ services:
   s3:
     <<: *runtime
     mem_limit: 1g
-    image: chrislusf/seaweedfs:4.60
+    image: chrislusf/seaweedfs:4.60@sha256:0a796e4ce986c7ebe3993de8b356ef5c702fe113f18ce999b82f872170e98bae
     environment:
       AWS_ACCESS_KEY_ID: ${PROD_S3_ACCESS_KEY:?}
       AWS_SECRET_ACCESS_KEY: ${PROD_S3_SECRET_KEY:?}
@@ -190,7 +190,7 @@ services:
 
   archive:
     profiles: [maintenance]
-    image: python:3.12-slim
+    image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
     network_mode: none
     restart: "no"
     cpus: 1.0

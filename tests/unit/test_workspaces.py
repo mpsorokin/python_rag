@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.modules.workspaces import repository
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.models import Role
-from app.modules.workspaces.schemas import WorkspaceSettings
+from app.modules.workspaces.schemas import NewSettings, WorkspaceSettings
 
 
 @pytest.mark.parametrize(
@@ -39,7 +39,12 @@ def test_role_matrix(role: Role, allowed: set[Role]) -> None:
 )
 def test_invalid_workspace_settings(values: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        WorkspaceSettings.model_validate(values)
+        NewSettings.model_validate(values)
+
+
+def test_settings_of_a_newer_release_stay_readable() -> None:
+    stored = {**WorkspaceSettings(chunk_size=256).model_dump(mode="json"), "future": True}
+    assert WorkspaceSettings.model_validate(stored) == WorkspaceSettings(chunk_size=256)
 
 
 def test_workspace_settings_boundaries() -> None:

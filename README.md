@@ -33,7 +33,7 @@ docker compose --env-file .env.example -p knowledgehub-demo -f docker-compose.ym
 
 ### Run with cloud providers
 
-For a single-host deployment, follow the [production, shutdown and recovery guide](docs/deployment.md).
+For a single-host deployment, follow the [production, upgrade and recovery guide](docs/deployment.md).
 
 ```bash
 # Only create .env if it does not exist. PowerShell users can use Copy-Item.
@@ -376,7 +376,7 @@ uv run uvicorn app.main:create_app --factory --reload
 
 Rebuild the worker after changing ingestion code. For local debugging on Windows, stop the Compose worker and run `uv run celery -A app.workers.celery_app:app worker --pool=solo -l INFO`. The normal prefork worker runs in Docker.
 
-Run the checks locally before pushing. CI runs linting, type checks, the security scan and a [keyword regression replay](docs/search-lab.md#paired-keyword-experiment). Full tests, migration checks, coverage thresholds and the [production rehearsal](docs/deployment.md#offline-rehearsal) are local checks.
+Run the checks locally before pushing. CI runs linting, type checks, the security scan and a [keyword regression replay](docs/search-lab.md#paired-keyword-experiment). Full tests, migration checks, coverage thresholds and the [production rehearsal](docs/deployment.md#offline-rehearsal) are local checks. One command runs all of them and [prepares a release](docs/deployment.md#prepare-a-release).
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
