@@ -1,0 +1,179 @@
+/* The icon and illustration are original SVGs in teal. Rotate their hue together. */
+:root,
+[data-swatch='teal'] {
+  --action: #0c7c70;
+  --bright: #4edac7;
+  --turn: 0deg;
+}
+[data-accent='blue'],
+[data-swatch='blue'] {
+  --action: #2163cc;
+  --bright: #83b8ff;
+  --turn: 52deg;
+}
+[data-accent='purple'],
+[data-swatch='purple'] {
+  --action: #7649c9;
+  --bright: #c1a4ff;
+  --turn: 103deg;
+}
+[data-accent='rose'],
+[data-swatch='rose'] {
+  --action: #bc376c;
+  --bright: #ff91bd;
+  --turn: 167deg;
+}
+[data-accent='orange'],
+[data-swatch='orange'] {
+  --action: #b24c13;
+  --bright: #ffb481;
+  --turn: 215deg;
+}
+:root {
+  --paper: #fff;
+  --surface: #fff;
+  --sidebar: #f7f9fa;
+  --hover: #edf1f3;
+  --pill: #e9eef1;
+  --soft-ink: #34454e;
+  --mid-ink: #485963;
+  --light-ink: #687983;
+  --outline: #cfdedc;
+  --action-hover: color-mix(in srgb, var(--action) 84%, black);
+  --color-teal: var(--action);
+  --color-mint: color-mix(in srgb, var(--bright) 17%, var(--surface));
+  --wash: color-mix(in srgb, var(--bright) 10%, var(--surface));
+  --active: color-mix(in srgb, var(--bright) 14%, var(--surface));
+  --selected: color-mix(in srgb, var(--bright) 28%, var(--surface));
+  --accent-line: color-mix(in srgb, var(--color-teal) 40%, var(--surface));
+  --focus: color-mix(in srgb, var(--color-teal) 55%, transparent);
+  --composer-shadow: 0 9px 30px #1e454b0d, 0 2px 6px #163f4808, 0 0 0 3px #68c0b509;
+  --placeholder: #768490;
+  color-scheme: light;
+  background: var(--paper);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #11161e;
+  --surface: #1a222e;
+  --sidebar: #151c26;
+  --hover: #202c3b;
+  --pill: #273342;
+  --color-ink: #edf3fa;
+  --color-muted: #aab8ca;
+  --color-line: #2b3848;
+  --color-canvas: #141c26;
+  --soft-ink: #dce7f3;
+  --mid-ink: #c2d0e0;
+  --light-ink: #a0aec0;
+  --outline: #364657;
+  --color-teal: var(--bright);
+  --placeholder: #a0afc1;
+  --color-slate-700: #cbd8e7;
+  --color-red-50: #441f2c;
+  --color-red-800: #ffc2cb;
+  --color-amber-800: #ffd08a;
+  --composer-shadow: 0 10px 34px #06091142;
+}
+img[src='/mark.svg'],
+.artwork {
+  filter: hue-rotate(var(--turn));
+}
+[data-theme='dark'] .waves {
+  background:
+    radial-gradient(ellipse 42% 52% at 108% 54%, #174b5238, transparent),
+    radial-gradient(ellipse 36% 49% at -6% 52%, #1d6e6e31, transparent);
+}
+[data-theme='dark'] .danger,
+[data-theme='dark'] .tag.bad {
+  color: #ffb0bf;
+  background: #422633;
+}
+[data-theme='dark'] .danger:hover {
+  background: #562c3d;
+}
+[data-theme='dark'] .green,
+[data-theme='dark'] .tag:not(.bad, .waiting) {
+  background: #133c3d;
+  color: #6bdfcc;
+}
+[data-theme='dark'] .purple {
+  background: #352d50;
+  color: #c4a8ff;
+}
+[data-theme='dark'] .orange,
+[data-theme='dark'] .waiting {
+  background: #433224;
+  color: #f9c18c;
+}
+[data-theme='dark'] .toast {
+  background: #dce7f3;
+  color: #172731;
+}
+.appearance {
+  width: min(300px, calc(100vw - 24px));
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 10px);
+  box-shadow: 0 10px 38px #03182720;
+  font-size: 13px;
+}
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin: 12px 0 20px;
+}
+.theme-options button {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  font-size: 12px;
+  padding: 12px 4px;
+  line-height: 1.2;
+  border: 1px solid var(--color-line);
+  border-radius: 11px;
+}
+.theme-options button:hover {
+  background: var(--hover);
+}
+.theme-options button[aria-pressed='true'] {
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+  background: var(--wash);
+  font-weight: 550;
+}
+[data-swatch] {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: var(--action);
+  border-radius: 50%;
+  color: white;
+}
+[data-swatch][aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--action);
+}
+@media (max-width: 639px) {
+  .topbar .demo-badge {
+    padding: 5px 7px;
+  }
+  .topbar .demo-badge i {
+    margin-right: 5px;
+  }
+  .topbar > div:last-child {
+    gap: 5px;
+  }
+  .topbar .login {
+    padding: 6px 9px;
+  }
+}
+@media (min-width: 640px) {
+  .topbar .help {
+    margin-left: -9px;
+  }
+}
