@@ -1,11 +1,11 @@
 import json
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, field_validator
 
-from app.modules.workspaces.schemas import TopK
+from app.modules.workspaces.schemas import SearchMode, TopK
 
 
 class SearchFilters(BaseModel):
@@ -37,6 +37,15 @@ class SearchRequest(BaseModel):
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
+class StageRanks(BaseModel):
+    """Position of the chunk after each stage. Empty if the stage did not return it."""
+
+    vector: int | None = None
+    keyword: int | None = None
+    fused: int | None = None
+    reranked: int | None = None
+
+
 class SearchHit(BaseModel):
     chunk_id: UUID
     document_id: UUID
@@ -47,21 +56,36 @@ class SearchHit(BaseModel):
     page_number: int | None
     section_title: str | None
     metadata: dict[str, Any]
-    score: float = Field(description="Cosine similarity")
+    score: float = Field(
+        description="Оценка этапа поиска: cosine similarity (vector), ts_rank (keyword) "
+        "или RRF (hybrid). Значения разных режимов несравнимы, reranking их не меняет"
+    )
     rank: int
+    ranks: StageRanks = Field(default_factory=StageRanks)
+
+
+OptionalStage = Literal["rewriting", "reranking"]
+Degraded = Annotated[
+    list[OptionalStage], Field(description="Этапы, пропущенные из-за сбоя или задержки модели")
+]
 
 
 class SearchResponse(BaseModel):
     items: list[SearchHit]
+    degraded: Degraded
 
 
 class StageTimings(BaseModel):
+    rewriting: float
     embedding: float
     retrieval: float
+    reranking: float
     total: float
 
 
 class RetrievalResponse(SearchResponse):
+    search_mode: SearchMode
+    rewritten_query: str | None = Field(description="Запрос, по которому шёл поиск, если изменён")
     embedding_model: str
     top_k: int
     exact_fallback: bool
@@ -100,5 +124,6 @@ class AskResponse(BaseModel):
     answer: str
     status: AnswerStatus = Field(description="incomplete: ответ обрезан по лимиту токенов")
     sources: list[AnswerSource] = Field(description="Только источники, на которые ссылается ответ")
-    usage: AnswerUsage
+    degraded: Degraded
+    usage: AnswerUsage = Field(description="Только генерация ответа, без rewriting и reranking")
     latency_ms: int

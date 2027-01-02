@@ -45,6 +45,15 @@ def create_provider(settings: Settings, name: str) -> LLMProvider | None:
             return OpenAICompatibleProvider(model, key, url, timeout=timeout)
 
 
+def create_utility_llm(settings: Settings, timeout: float) -> FallbackLLMProvider:
+    """The model for internal steps. It has no fallback, because the steps are optional."""
+    provider = create_provider(settings, settings.llm_utility_model)
+    if provider is None:
+        logger.warning("llm_model_without_key", extra={"model": settings.llm_utility_model})
+    # A hanging model must trip the circuit breaker before the deadline of the whole step.
+    return FallbackLLMProvider([provider] if provider else [], timeout=0.9 * timeout)
+
+
 def create_llm(settings: Settings) -> FallbackLLMProvider:
     """The answer model followed by every fallback whose provider has a key."""
     fallbacks = [name.strip() for name in settings.llm_fallback_models.split(",")]

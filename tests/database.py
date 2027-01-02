@@ -35,6 +35,7 @@ def temporary_database(*, template: str | None = None) -> Iterator[Settings]:
         # Never spend money on tests, even if .env holds a real key.
         llm_answer_model="fake",
         llm_fallback_models="",
+        llm_utility_model="fake",
     )
     create = f"CREATE DATABASE {name}"
     if template:

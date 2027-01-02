@@ -8,10 +8,8 @@ from time import perf_counter
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.db.session import Session
 from app.modules.search.schemas import (
     AnswerSource,
     AnswerStatus,
@@ -22,14 +20,12 @@ from app.modules.search.schemas import (
 )
 from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.schemas import WorkspaceSettings
-from app.providers.cache.base import Cache, RequestCache
 from app.providers.llm.base import GenerationOptions, LLMResult, StopReason
 from app.rag.citations import check_citations, split_refusal
 from app.rag.context import Context, ContextBuilder, Source
-from app.rag.embeddings import Embeddings, EmbeddingService
 from app.rag.generation import LLM, LLMService
 from app.rag.prompts import load_prompt
-from app.rag.retrieval.vector import VectorRetriever
+from app.rag.retrieval.service import Retrieval, RetrievalService
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +34,8 @@ _EXCERPT_LENGTH = 300
 
 
 class RagPipeline:
-    def __init__(
-        self,
-        session: AsyncSession,
-        embeddings: EmbeddingService,
-        llm: LLMService,
-        settings: Settings,
-        cache: Cache,
-    ) -> None:
-        self._retriever = VectorRetriever(session, embeddings, cache)
+    def __init__(self, retrieval: RetrievalService, llm: LLMService, settings: Settings) -> None:
+        self._retrieval = retrieval
         self._llm = llm
         self._prompt = load_prompt(ANSWER_PROMPT)
         self._builder = ContextBuilder(settings.token_budget, self._prompt)
@@ -59,10 +48,9 @@ class RagPipeline:
         self._builder.check_question(body.question)
         with self._stage("retrieval"):
             search = SearchRequest(query=body.question, filters=body.filters)
-            result_set, settings = await self._retriever.retrieve_with_settings(ctx, search)
-            hits = result_set.items
+            found, settings = await self._retrieval.retrieve_with_settings(ctx, search)
         with self._stage("context"):
-            context = self._builder.build(hits, settings.context_top_k)
+            context = self._builder.build(found.items, settings.context_top_k)
 
         result: LLMResult | None = None
         answer, status, cited = "", AnswerStatus.INSUFFICIENT_CONTEXT, []
@@ -97,10 +85,15 @@ class RagPipeline:
                 "workspace_id": ctx.workspace_id,
                 "status": status,
                 "prompt_version": self._prompt.version,
-                "retrieved": len(hits),
+                "search_mode": found.search_mode,
+                "degraded": found.degraded,
+                "retrieved": len(found.items),
                 "context_sources": len(context.sources),
                 "context_tokens": context.tokens,
                 "timings_ms": self._timings,
+                "retrieval_timings_ms": {
+                    name: round(value, 1) for name, value in found.timings_ms.model_dump().items()
+                },
                 "latency_ms": latency_ms,
                 **details,
             },
@@ -109,6 +102,7 @@ class RagPipeline:
             answer=answer or _refusal(body.question),
             status=status,
             sources=[_to_response(item) for item in cited],
+            degraded=found.degraded,
             usage=AnswerUsage(
                 input_tokens=result.usage.input_tokens if result else 0,
                 output_tokens=result.usage.output_tokens if result else 0,
@@ -164,10 +158,8 @@ def _to_response(source: Source) -> AnswerSource:
     )
 
 
-async def get_pipeline(
-    request: Request, session: Session, embeddings: Embeddings, llm: LLM, cache: RequestCache
-) -> RagPipeline:
-    return RagPipeline(session, embeddings, llm, request.app.state.settings, cache)
+async def get_pipeline(request: Request, retrieval: Retrieval, llm: LLM) -> RagPipeline:
+    return RagPipeline(retrieval, llm, request.app.state.settings)
 
 
 Pipeline = Annotated[RagPipeline, Depends(get_pipeline)]

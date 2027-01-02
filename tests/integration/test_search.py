@@ -54,7 +54,10 @@ async def test_search_viewer_filters_and_diagnostics(client: AsyncClient) -> Non
     query = "Установка PostgreSQL"
     hits = await search(client, path, query)
     assert [item["document_id"] for item in hits] == [second, first]
-    assert hits[0]["score"] == pytest.approx(1, abs=1e-5)
+    # First in both searches, so the score is 1 / (60 + 1) twice.
+    assert hits[0]["score"] == pytest.approx(2 / 61)
+    assert hits[0]["ranks"] == {"vector": 1, "keyword": 1, "fused": 1, "reranked": 1}
+    assert hits[1]["ranks"] == {"vector": 2, "keyword": None, "fused": 2, "reranked": 2}
     assert [item["rank"] for item in hits] == [1, 2]
     assert hits[0]["content"] == query and "embedding" not in hits[0]
     assert await search(client, path, query, filters={"document_ids": [foreign]}) == []
@@ -64,6 +67,7 @@ async def test_search_viewer_filters_and_diagnostics(client: AsyncClient) -> Non
     response = await client.post(f"{path}/retrieve", json={"query": query, "top_k": 1})
     diagnostics = response.json()
     assert diagnostics["items"] == hits[:1]
+    assert (diagnostics["search_mode"], diagnostics["rewritten_query"]) == ("hybrid", None)
     assert diagnostics["embedding_model"] == "fake-shake256"
     assert diagnostics["top_k"] == 1
     assert diagnostics["timings_ms"]["total"] >= diagnostics["timings_ms"]["retrieval"] > 0
@@ -77,6 +81,57 @@ async def test_search_viewer_filters_and_diagnostics(client: AsyncClient) -> Non
         {"query": query, "filters": {"metadata": {"source": "a\x00b"}}},
     ):
         assert (await client.post(f"{path}/search", json=invalid)).status_code == 422
+
+
+async def test_keyword_search_finds_exact_identifiers_in_own_workspace(
+    client: AsyncClient, path: str
+) -> None:
+    assert (
+        await client.patch(
+            path, json={"settings": {"search_mode": "keyword", "reranking_enabled": False}}
+        )
+    ).status_code == 200
+    documents = {
+        name: await upload(client, path, text, f"{name}.txt")
+        for name, text in {
+            "4012": "Код ORB-4012: токен выпущен для другого сервиса.",
+            "4091": "Код ORB-4091: запись изменена другим запросом.",
+            "all": "Call fetch_catalog_all() to read every product.",
+            "one": "Call fetch_catalog() to read one page of products.",
+        }.items()
+    }
+
+    async def found(query: str, **args: Any) -> list[str]:
+        names = {value: key for key, value in documents.items()}
+        return [names[hit["document_id"]] for hit in await search(client, path, query, **args)]
+
+    assert await found("ORB-4091") == ["4091"]
+    # "all" is a stop word, but the exact name still wins.
+    assert await found("fetch_catalog_all") == ["all", "one"]
+    assert await found("What is fetch_catalog_all for?") == ["all", "one"]
+    # No chunk has all the words, so any of them is enough. Parts of a code still go together.
+    assert await found("Почему сервер вернул ORB-4091?") == ["4091"]
+    # Word forms match in both languages. A dash is not an exclusion.
+    assert await found("токены сервисов") == ["4012"]
+    assert set(await found("reading - product")) == {"all", "one"}
+    assert await found("product -every") == ["one"]
+    for harmless in ("и в на", "the", "'; & | ! <-> :*", '"', "a\x00b"):
+        assert await found(harmless) == []
+    assert await found("ORB-4091", filters={"filename": "4012.txt"}) == []
+
+    response = await client.post(f"{path}/retrieve", json={"query": "ORB-4091"})
+    body = response.json()
+    assert body["items"][0]["ranks"]["keyword"] == 1
+    assert body["timings_ms"]["embedding"] == 0
+
+    stranger = await sign_up(client, "stranger@example.com")
+    client.headers.update(stranger.headers)
+    other = await create_workspace(client, stranger)
+    for mode in ("keyword", "hybrid"):
+        await client.patch(other, json={"settings": {"search_mode": mode}})
+        assert await search(client, other, "ORB-4091") == []
+    denied = await client.post(f"{path}/search", json={"query": "ORB-4091"})
+    assert denied.status_code == 404
 
 
 async def test_filter_includes_pages_inside_a_chunk(client: AsyncClient, path: str) -> None:

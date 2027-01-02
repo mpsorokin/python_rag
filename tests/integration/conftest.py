@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator, Iterator
-from typing import TYPE_CHECKING, BinaryIO
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from typing import TYPE_CHECKING, Any, BinaryIO
 from uuid import UUID
 
 import pytest
@@ -13,10 +13,12 @@ from app.core.config import Settings
 from app.db.session import create_engine
 from app.main import create_app, lifespan
 from app.modules.usage.service import usage_recorder
-from app.providers.llm.factory import create_llm
+from app.providers.llm.factory import create_llm, create_utility_llm
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.generation import LLMService
 from app.rag.ingestion import IngestionService
+from app.rag.reranking import LLMReranker
+from app.rag.rewriting import LLMQueryRewriter
 from tests.database import temporary_database
 
 if TYPE_CHECKING:
@@ -70,8 +72,22 @@ def use_inline_worker(app: FastAPI) -> None:
     app.state.dispatch = dispatch
 
 
+async def one_by_one(*calls: Awaitable[Any], return_exceptions: bool) -> list[Any]:
+    return [await call for call in calls]
+
+
 @pytest.fixture
-async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterator[FastAPI]:
+def sequential_searches() -> Iterator[None]:
+    """Sessions of one test share a connection. Tests of concurrency run both searches at once."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.rag.retrieval.hybrid.gather", one_by_one)
+        yield
+
+
+@pytest.fixture
+async def app(
+    db_settings: Settings, connection: AsyncConnection, sequential_searches: None
+) -> AsyncIterator[FastAPI]:
     app = create_app(db_settings)
     async with lifespan(app), create_s3_client(db_settings) as s3:
         # A service commit only releases a savepoint inside the test transaction.
@@ -81,9 +97,11 @@ async def app(db_settings: Settings, connection: AsyncConnection) -> AsyncIterat
         storage = TrackingStorage(s3, db_settings.s3_bucket)
         app.state.storage = storage
         use_inline_worker(app)
-        app.state.llm = LLMService(
-            create_llm(db_settings), usage_recorder(app.state.session_factory)
-        )
+        record = usage_recorder(app.state.session_factory)
+        utility = LLMService(create_utility_llm(db_settings, 5), record)
+        app.state.llm = LLMService(create_llm(db_settings), record)
+        app.state.rewriter = LLMQueryRewriter(utility, "low")
+        app.state.reranker = LLMReranker(utility, "low")
         yield app
         for key in storage.keys:
             await S3FileStorage.delete_prefix(storage, key)

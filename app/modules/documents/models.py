@@ -6,6 +6,7 @@ from uuid import UUID
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAt, PrimaryKey, text_enum
@@ -119,6 +120,7 @@ class DocumentChunk(Base):
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+        Index("ix_document_chunks_search_vector", "search_vector", postgresql_using="gin"),
         CheckConstraint("(embedding IS NULL) = (embedding_model IS NULL)", name="embedding_pair"),
     )
 
@@ -132,6 +134,16 @@ class DocumentChunk(Base):
     # Rows published before migration 0003 remain readable until reindexed.
     embedding: Mapped[list[float] | None] = mapped_column(VECTOR(1024), deferred=True)
     embedding_model: Mapped[str | None] = mapped_column(String(128))
+    # "russian" also stems English words. "simple" keeps every word as written.
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('russian'::regconfig, content)"
+            " || to_tsvector('simple'::regconfig, content)",
+            persisted=True,
+        ),
+        deferred=True,
+    )
     page_number: Mapped[int | None]
     section_title: Mapped[str | None]
     # "metadata" is reserved by the declarative base.

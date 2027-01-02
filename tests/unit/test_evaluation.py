@@ -15,7 +15,7 @@ DATASET = Path("datasets/eval/mini")
 
 def test_every_quote_exists_in_the_corpus() -> None:
     questions = load_questions(DATASET / "questions.jsonl")
-    assert len({item.id for item in questions}) == 20
+    assert len({item.id for item in questions}) == 30
     for item in questions:
         assert item.answerable == bool(item.evidence) == bool(item.must_include)
         for evidence in item.evidence:

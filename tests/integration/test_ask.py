@@ -1,6 +1,7 @@
 import logging
 from collections.abc import AsyncGenerator, Sequence
 from decimal import Decimal
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -24,6 +25,8 @@ from app.providers.llm.base import (
 from app.providers.llm.errors import LLMUnavailableError
 from app.providers.llm.fallback import FallbackLLMProvider
 from app.rag.generation import LLMService
+from app.rag.reranking import LLMReranker
+from app.rag.rewriting import LLMQueryRewriter
 from tests.integration.helpers import create_workspace, invite, sign_up, upload
 
 pytestmark = pytest.mark.integration
@@ -50,7 +53,7 @@ class StubLLM(LLMProvider):
     async def stream(
         self, messages: Sequence[Message], options: GenerationOptions
     ) -> AsyncGenerator[StreamEvent, None]:
-        self.prompts.append(messages[-1].content)
+        self.prompts.append(next(item.content for item in messages if item.role == "user"))
         self.options.append(options)
         # In tests a session holds a savepoint for as long as it would hold a connection.
         self.held_connection |= self._connection.in_nested_transaction()
@@ -102,6 +105,7 @@ async def test_ask_verifies_citations_and_records_usage(
                 "excerpt": chunk["content"],
             }
         ],
+        "degraded": [],
         "usage": {"input_tokens": 120, "output_tokens": 30},
     }
     assert "lunch" not in backup.prompts[0]
@@ -166,3 +170,53 @@ async def test_ask_withholds_what_it_cannot_verify(
     install(app, StubLLM(connection, "", StopReason.MAX_TOKENS))
     response = await client.post(f"{path}/ask", json=question)
     assert (response.status_code, response.json()["error"]["code"]) == (502, "llm_incomplete")
+
+
+async def test_ask_survives_failures_of_optional_stages(
+    app: FastAPI, client: AsyncClient, connection: AsyncConnection
+) -> None:
+    owner = await sign_up(client)
+    client.headers.update(owner.headers)
+    path = await create_workspace(client, owner)
+    await upload(client, path, "Access token TTL is 15 minutes.", "auth.txt")
+    await upload(client, path, "Refresh token TTL is 30 days.", "refresh.txt")
+    await client.patch(path, json={"settings": {"query_rewriting_enabled": True}})
+    record = usage_recorder(app.state.session_factory)
+
+    def utility(text: str | None) -> tuple[StubLLM, LLMService]:
+        stub = StubLLM(connection, text)
+        return stub, LLMService(FallbackLLMProvider([stub], attempts=1), record)
+
+    question = "What is the refresh token TTL?"
+    answer = StubLLM(connection, "30 days [1].")
+    install(app, answer)
+    writes = AsyncMock(wraps=app.state.cache.set)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(app.state.cache, "set", writes)
+        app.state.rewriter = LLMQueryRewriter(utility(None)[1], "low")
+        app.state.reranker = LLMReranker(utility("not JSON")[1], "low")
+        response = await client.post(f"{path}/ask", json={"question": question})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "answered"
+    assert response.json()["degraded"] == ["rewriting", "reranking"]
+    # A degraded result must not outlive the failure.
+    (ttl,) = [call.args[2] for call in writes.await_args_list if call.args[0].startswith("ret:")]
+    assert ttl == 10
+
+    # The search uses the rewritten query, the reranker and the answer see the question.
+    rewriting, rewriter = utility('{"query": "refresh token lifetime"}')
+    reranking, reranker = utility('```json\n{"ranking": [2, 2, 99]}\n```')
+    app.state.rewriter = LLMQueryRewriter(rewriter, "low")
+    app.state.reranker = LLMReranker(reranker, "low")
+    body = {"query": question + " "}
+    await client.patch(path, json={"settings": {"retrieval_top_k": 10}})
+    result = (await client.post(f"{path}/retrieve", json=body)).json()
+    assert result["degraded"] == []
+    assert result["rewritten_query"] == "refresh token lifetime TTL"
+    assert [hit["ranks"]["fused"] for hit in result["items"]] == [2, 1]
+    assert [hit["ranks"]["reranked"] for hit in result["items"]] == [1, 2]
+    assert question in reranking.prompts[0] and "lifetime" not in reranking.prompts[0]
+    assert question in answer.prompts[0]
+    assert not rewriting.held_connection and not reranking.held_connection
+    operations = set(await connection.scalars(select(LLMUsage.operation)))
+    assert operations == {"answer", "rerank", "rewrite"}

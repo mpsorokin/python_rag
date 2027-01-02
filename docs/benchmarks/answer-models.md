@@ -19,7 +19,7 @@ An earlier run stopped at the rate limit of the key. In it, `MiniMax-M4` gave on
 
 ## Method
 
-- The [mini dataset](../../datasets/eval/mini/questions.jsonl) has 16 questions with an answer and 4 without, in Russian and English, over eight fictional documents. One document contains an injected instruction.
+- At the time, the [mini dataset](../../datasets/eval/mini/questions.jsonl) had 20 questions, `m01` to `m20`: 16 with an answer and 4 without, in Russian and English, over eight fictional documents. One document contains an injected instruction.
 - Each question comes with five passages in a fixed shuffled order: the evidence and distractors, taken from the same document first. Retrieval therefore has no influence on the result.
 - An answer is correct if it contains the expected facts and cites a passage that holds the evidence. Questions without an answer must be refused. The check is a text match, not a judge model.
 - TTFT is the time to the first visible text, after any reasoning. It excludes retrieval. Each model handles one request at a time.

@@ -13,7 +13,7 @@ from app.rag.prompts import Prompt
 from app.rag.tokens import ESTIMATE_MARGIN, estimate_tokens, token_offsets
 
 # Document text must not be able to close its own block or open another one.
-_PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:source|context|question)\b)", re.IGNORECASE)
+_PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:source|context|question|candidate)\b)", re.IGNORECASE)
 
 
 class QuestionTooLongError(AppError):
@@ -37,12 +37,12 @@ class Context:
     tokens: int
 
 
-def _escape(text: str) -> str:
+def escape_tags(text: str) -> str:
     return _PROMPT_TAG.sub("&lt;", text)
 
 
-def _render(source_id: int, hit: SearchHit, body: str) -> str:
-    attributes = {"id": source_id, "file": hit.filename}
+def render_block(tag: str, number: int, hit: SearchHit, body: str) -> str:
+    attributes = {"id": number, "file": hit.filename}
     if hit.section_title:
         attributes["section"] = hit.section_title
     if hit.page_number:
@@ -51,7 +51,7 @@ def _render(source_id: int, hit: SearchHit, body: str) -> str:
         f'{name}="{html.escape(" ".join(str(value).split()))}"'
         for name, value in attributes.items()
     )
-    return f"<source {rendered}>\n{body}\n</source>"
+    return f"<{tag} {rendered}>\n{body}\n</{tag}>"
 
 
 class ContextBuilder:
@@ -77,7 +77,7 @@ class ContextBuilder:
             normalized = " ".join(hit.content.casefold().split())
             if any(normalized in text for text in seen):
                 continue
-            block = _render(len(sources) + 1, hit, _escape(hit.content))
+            block = render_block("source", len(sources) + 1, hit, escape_tags(hit.content))
             tokens = estimate_tokens(block)
             if used + tokens > self._budget.documents:
                 if sources:
@@ -93,12 +93,12 @@ class ContextBuilder:
         return Context(sources, "\n\n".join(blocks), used)
 
     def _truncated(self, hit: SearchHit) -> str:
-        body = _escape(hit.content)
-        available = self._budget.documents - estimate_tokens(_render(1, hit, ""))
+        body = escape_tags(hit.content)
+        available = self._budget.documents - estimate_tokens(render_block("source", 1, hit, ""))
         # Cutting can change a few tokens around the edge.
         keep = max(0, int(available / ESTIMATE_MARGIN) - 8)
         offsets = token_offsets(body)
-        return _render(1, hit, body[: offsets[min(keep, len(offsets) - 1)]])
+        return render_block("source", 1, hit, body[: offsets[min(keep, len(offsets) - 1)]])
 
     def messages(self, question: str, context: Context) -> list[Message]:
         return [
@@ -106,6 +106,6 @@ class ContextBuilder:
             Message(
                 "user",
                 f"<context>\n{context.text}\n</context>\n\n"
-                f"<question>\n{_escape(question)}\n</question>",
+                f"<question>\n{escape_tags(question)}\n</question>",
             ),
         ]

@@ -77,6 +77,11 @@ class Settings(BaseSettings):
     llm_fallback_models: str = "MiniMax-M3.1-Flash,gpt-6-luna"
     llm_timeout_seconds: float = Field(default=60, gt=0)
     token_budget: TokenBudget = TokenBudget()
+    # Query rewriting and reranking. After the timeout the search goes on without the step.
+    llm_utility_model: str = "MiniMax-M3.1-Flash"
+    llm_utility_effort: Effort = "low"
+    rewrite_timeout_seconds: float = Field(default=4, gt=0)
+    rerank_timeout_seconds: float = Field(default=6, gt=0)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
 

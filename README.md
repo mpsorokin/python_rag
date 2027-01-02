@@ -2,7 +2,7 @@
 
 A question answering service for corporate documentation: users upload documents to their workspace and get answers with links to the sources.
 
-Users can register, manage workspace access, upload documents, search their contents by meaning and ask questions. Every answer cites passages that the backend has checked against the retrieved context, or the service says that the documents do not contain the answer.
+Users can register, manage workspace access, upload documents, search their contents by meaning and keywords and ask questions. Every answer cites passages that the backend has checked against the retrieved context, or the service says that the documents do not contain the answer.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ If a port is taken, change `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` or `S3_PORT
 | `voyage` | [voyage-4](https://docs.voyageai.com/docs/embeddings) | `VOYAGE_API_KEY` |
 | `fake` | Deterministic hashes for offline tests. Only exact text matches are meaningful | None |
 
-**Cloud providers receive document chunks and search queries.** Only upload text approved for that provider. See [data handling](docs/security.md). A MiniMax key cannot be used for either embedding API. Without the selected key, development servers still start, indexing fails at the embedding stage and searches return `503`. Production rejects missing keys and `fake`.
+**Cloud providers receive document chunks and search queries.** Only upload text approved for that provider. See [data handling](docs/security.md). A MiniMax key cannot be used for either embedding API. Without the selected key, development servers still start, indexing fails at the embedding stage and searches that use vectors return `503`. Production rejects missing keys and `fake`.
 
 Both providers return 1024 coordinates. Each successful API batch records actual tokens, latency and estimated USD cost at list prices in `llm_usage`. Document embeddings can be reused within an indexing task. Redis stores query vectors for 24 hours per workspace, model, dimension and query digest. Reindexing can reuse the same query vector.
 
@@ -37,7 +37,9 @@ Both providers return 1024 coordinates. Each successful API batch records actual
 
 `MiniMax-M4` writes the answers by default and needs `MINIMAX_API_KEY`. If it is unavailable, rate limited or out of balance, the next model from `LLM_FALLBACK_MODELS` answers instead. `MiniMax-M3.1-Flash` shares the MiniMax key, so it only covers a failure of one model. `gpt-6-luna` covers a failure of the whole platform and joins the chain when `OPENAI_API_KEY` is set. Requests that the model itself rejects are not passed on.
 
-Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
+Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake`, `LLM_UTILITY_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
+
+`LLM_UTILITY_MODEL` (`MiniMax-M3.1-Flash` by default) reranks search results and rewrites queries. It has no fallback, because a search can go on without these steps.
 
 ## First login and workspace
 
@@ -103,23 +105,42 @@ Beat requests a scan every 10 seconds. The scanner resends jobs with expired lea
 
 Keep one scheduler running. Inspect processing with `docker compose logs -f worker beat`. After a worker interruption, start it with `docker compose start worker` and poll the existing job. An hourly cleanup removes obsolete chunks and unreferenced upload objects older than one day. Use a dedicated S3 bucket for each deployment.
 
-## Vector search
+## Search
 
-Any workspace member can send a query to `POST /workspaces/{workspace_id}/search`. The response contains `items` sorted by cosine similarity, with a one-based rank, score, document and chunk IDs, filename, content and source metadata.
+Any workspace member can send a query to `POST /workspaces/{workspace_id}/search`. The response contains `items` from best to worst, with a one-based rank, score, document and chunk IDs, filename, content and source metadata.
 
 ```json
 {"query":"How do I renew an access token?","top_k":5,"filters":{"filename":"guide.pdf"}}
 ```
 
-Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`. All search endpoints currently use vector search regardless of the future hybrid search setting.
+Omit `filters` to search all current documents. Filters combine with AND and support `document_ids`, `filename`, `section_title`, `page_number` (including a multi-page chunk) and JSON containment via `metadata`. The optional `top_k` ranges from 1 to 100 and defaults to the workspace's `retrieval_top_k`.
 
-Send the same request to `POST /workspaces/{workspace_id}/retrieve` for the effective model, `top_k`, stage durations in `timings_ms` and the `exact_fallback` flag. If filtering yields fewer than `top_k` rows, the retriever repeats the query with exact ordering over eligible chunks. See the [pgvector measurements and query plans](docs/benchmarks/vector-index.md).
+### Search stages
 
-The API checks membership and reads current versions from PostgreSQL before using Redis. Workspace settings and retrieval results expire after five minutes. Publishing or deleting a document increments the index version, so the next search uses a new key. Changes to workspace settings have their own revision. Concurrent requests share a lock per key. A retrieval cache hit reports zero embedding time. Generated answers are never cached.
+Three workspace settings control `/search`, `/retrieve` and `/ask` alike. An `owner` changes them with `PATCH /workspaces/{workspace_id}`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `search_mode` | `hybrid` | `vector` compares meaning, `keyword` matches words, `hybrid` runs both at once and merges them |
+| `reranking_enabled` | `true` | A model reorders up to 30 candidates by relevance to the question |
+| `query_rewriting_enabled` | `false` | A model turns the question into a search query with key terms in Russian and English |
+
+- **Keyword search** uses PostgreSQL full-text search. It matches word forms in Russian and English and exact identifiers such as `ORB-4290`. It looks for chunks with all the words first. If there are none, any word is enough. Quotes and a leading minus work as in web search, but only in the first attempt.
+- **Hybrid search** merges both lists with Reciprocal Rank Fusion: each list adds `1 / (60 + rank)` to the chunk's score. Only ranks count, because cosine similarity and `ts_rank` have different scales.
+- **Reranking** works on `retrieval_top_k` candidates even if the request asks for fewer. Chunks that the model leaves out follow in their previous order.
+- **Rewriting** affects only the search. The reranker and the answer use the original question. Names and codes that the model drops are added back.
+
+If reranking or rewriting fails or exceeds `RERANK_TIMEOUT_SECONDS` or `REWRITE_TIMEOUT_SECONDS`, the search continues without it. The response then lists the step in `degraded`, and the result is cached for only 10 seconds. Both steps are recorded in `llm_usage` as `rerank` and `rewrite`. A call cut off by the timeout is missing there, because its token count never arrives.
+
+Send the same request to `POST /workspaces/{workspace_id}/retrieve` for diagnostics: the search mode, `rewritten_query`, the position of each chunk after every stage in `ranks`, stage durations in `timings_ms`, the effective model and the `exact_fallback` flag. The flag means that vector search found fewer chunks than it needed and repeated the query with exact ordering. See the [comparison of search configurations](docs/benchmarks/retrieval.md) and the [pgvector measurements](docs/benchmarks/vector-index.md).
+
+The API checks membership and reads current versions from PostgreSQL before using Redis. Workspace settings and retrieval results expire after five minutes. Publishing or deleting a document increments the index version, so the next search uses a new key. Changes to workspace settings have their own revision. Concurrent requests share a lock per key. A retrieval cache hit reports zero time for rewriting, embedding and reranking. Generated answers are never cached.
 
 Compose uses Redis database 0 for Celery and 1 for the cache (`REDIS_BROKER_DB` and `REDIS_CACHE_DB`). The server uses `noeviction`. If Redis goes down, searches bypass the cache, readiness reports the outage and new indexing jobs wait in PostgreSQL for recovery.
 
 ### Upgrading an existing workspace
+
+Migration `0005` adds the keyword index to existing chunks. It rewrites the chunk table and blocks searches until it ends. No reindexing is needed.
 
 Migration `0003` preserves older chunks. They remain readable with `searchable=false` until reindexed. To backfill them or change providers, configure the target provider and key in `.env`, wait for active jobs to finish and run this command for each workspace with the updated image and schema.
 
@@ -153,8 +174,9 @@ Any workspace member can ask a question with `POST /workspaces/{workspace_id}/as
       "excerpt": "Access tokens are JWTs signed with EdDSA. An access token is valid for 15 minutes…"
     }
   ],
+  "degraded": [],
   "usage": {"input_tokens": 1850, "output_tokens": 210},
-  "latency_ms": 1420
+  "latency_ms": 2740
 }
 ```
 
@@ -164,7 +186,7 @@ Any workspace member can ask a question with `POST /workspaces/{workspace_id}/as
 | `insufficient_context` | Nothing was found, the passages do not contain the answer, or the model cited no real source. `sources` is empty |
 | `incomplete` | The answer hit the output limit and stops early |
 
-Citations of passages that were not in the context are removed. This proves that a cited passage exists and was shown to the model, not that it supports the statement. With `citations_required` turned off in the workspace settings, answers without citations are returned too.
+Citations of passages that were not in the context are removed. This proves that a cited passage exists and was shown to the model, not that it supports the statement. With `citations_required` turned off in the workspace settings, answers without citations are returned too. `usage` covers only the answer itself, not reranking or rewriting.
 
 One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history, 8,000 for documents, 1,000 for the question and 3,000 for the answer. Reasoning has a separate reserve. Change the limits with the `TOKEN_BUDGET__*` variables. Conversation history is not used yet. A longer question returns `422 question_too_long`.
 
@@ -191,7 +213,7 @@ Run the checks with these commands:
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest                        # Requires PostgreSQL, Redis and S3
 uv run pytest -m "not integration"   # Runs without external services
-uv run python -m scripts.quick_eval  # Recall@5 and MRR on 20 questions, calls the embedding API
+uv run python -m scripts.quick_eval  # Compares search configurations, calls the embedding API and MiniMax
 uv run python -m benchmarks.llm_models --rpm 20  # Compares answer models, calls MiniMax
 uv run pre-commit install            # Run checks before each commit
 ```

@@ -17,7 +17,7 @@ class Cache(Protocol):
 async def read_through[T](
     cache: Cache | None,
     key: str,
-    ttl: int,
+    ttl: int | Callable[[T], int],
     codec: TypeAdapter[T],
     load: Callable[[], Awaitable[T]],
 ) -> T:
@@ -43,7 +43,8 @@ async def read_through[T](
         value = await read()
         if value is None:
             value = await load()
-            await cache.set(key, codec.dump_json(value), ttl)
+            seconds = ttl(value) if callable(ttl) else ttl
+            await cache.set(key, codec.dump_json(value), seconds)
         return value
 
 

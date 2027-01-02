@@ -22,10 +22,12 @@ from app.modules.search.router import router as search_router
 from app.modules.usage.service import usage_recorder
 from app.modules.workspaces.router import router as workspace_router
 from app.providers.cache.redis import RedisCache, create_redis
-from app.providers.llm.factory import create_llm
+from app.providers.llm.factory import create_llm, create_utility_llm
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
 from app.rag.generation import LLMService
+from app.rag.reranking import LLMReranker
+from app.rag.rewriting import LLMQueryRewriter
 from app.workers.broker import create_celery, send_job
 
 
@@ -43,17 +45,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             create_s3_client(settings) as s3,
             httpx.AsyncClient(timeout=settings.embedding_timeout_seconds) as client,
             aclosing(create_llm(settings)) as llm,
+            aclosing(create_utility_llm(settings, settings.rewrite_timeout_seconds)) as rewriting,
+            aclosing(create_utility_llm(settings, settings.rerank_timeout_seconds)) as reranking,
         ):
             app.state.storage = S3FileStorage(s3, settings.s3_bucket)
             app.state.cache = RedisCache(
-                redis, lock_seconds=6 * settings.embedding_timeout_seconds + 10
+                redis,
+                lock_seconds=6 * settings.embedding_timeout_seconds
+                + settings.rewrite_timeout_seconds
+                + settings.rerank_timeout_seconds
+                + 10,
             )
             app.state.embeddings = create_embeddings(
                 settings, client, app.state.session_factory, query_cache=app.state.cache
             )
             app.state.dispatch = partial(send_job, broker)
 
-            app.state.llm = LLMService(llm, usage_recorder(app.state.session_factory))
+            record = usage_recorder(app.state.session_factory)
+            effort = settings.llm_utility_effort
+            app.state.llm = LLMService(llm, record)
+            app.state.rewriter = LLMQueryRewriter(LLMService(rewriting, record), effort)
+            app.state.reranker = LLMReranker(LLMService(reranking, record), effort)
 
             async def check_postgres() -> None:
                 async with engine.connect() as connection:

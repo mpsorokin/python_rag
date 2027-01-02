@@ -40,6 +40,7 @@ class WorkspaceSettings(BaseModel):
     )
     search_mode: SearchMode = "hybrid"
     reranking_enabled: bool = True
+    query_rewriting_enabled: bool = False
     citations_required: bool = True
 
     @model_validator(mode="after")
@@ -68,6 +69,7 @@ class SettingsPatch(TypedDict, total=False):
     temperature: Temperature
     search_mode: SearchMode
     reranking_enabled: bool
+    query_rewriting_enabled: bool
     citations_required: bool
 
 

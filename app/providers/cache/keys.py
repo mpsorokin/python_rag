@@ -6,6 +6,8 @@ from uuid import UUID
 
 QUERY_TTL = 24 * 3600
 RETRIEVAL_TTL = 300
+# Long enough to share a failure among waiting requests, short enough to recover quickly.
+DEGRADED_TTL = 10
 SETTINGS_TTL = 300
 PROGRESS_TTL = 3600
 
