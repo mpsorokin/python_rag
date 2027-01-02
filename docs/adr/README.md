@@ -22,7 +22,9 @@ Stage chunks outside the search path. [Publication](../../app/rag/ingestion.py) 
 
 ### D5. Resolve permissions before reading data
 
-[Dependencies](../../app/modules/workspaces/dependencies.py) construct a workspace context from authenticated membership. Out-of-scope resources return 404 to avoid confirming existence. Authenticated members with insufficient privileges receive 403. Repositories scope reads explicitly. Compose adds [PostgreSQL row-level security](../security.md#web-imports-and-workspace-policies) for authenticated transactions. [Isolation tests](../../tests/integration/test_isolation.py) cover SQL, prompts and caches.
+[Dependencies](../../app/modules/workspaces/dependencies.py) construct a workspace context from authenticated membership. Out-of-scope resources return 404 to avoid confirming existence. Authenticated members with insufficient privileges receive 403. Repositories scope reads explicitly. Compose adds [PostgreSQL row-level security](../security.md#database-roles-and-row-policies) for authenticated transactions, and production refuses to start without it. Policies check membership everywhere and also the author for chats, messages, citations and feedback. Workspace analytics read private chats only through functions that return counts.
+
+Each process logs in with [a role of its own](../../scripts/init_roles.py). Only init owns the tables. The worker role bypasses row policies, because jobs have no user, and is limited by missing grants instead: it cannot read accounts, sessions, chats or the audit log. [Role tests](../../tests/integration/test_roles.py) run the application with these roles.
 
 ### D6. Keep ingestion independent of delivery
 
@@ -78,7 +80,21 @@ The [factory](../../app/providers/llm/factory.py) supports Anthropic-compatible 
 
 ### D18. Treat external processing as disclosure
 
-Real providers receive document text, queries and possibly history. Use approved data and fictional demos. The [security guide](../security.md) describes the boundaries and the consequences of enabling another provider. The demo overrides all model roles and clears provider keys.
+Real providers receive document text, queries and possibly history. Use approved data and fictional demos. The demo overrides all model roles and clears provider keys.
+
+Each workspace stores the companies that may receive its text in `data_recipients`. Creation records the providers of the configured models without the fallback. Only the owner changes the list afterwards, so a new server setting cannot extend it. The [embedding](../../app/rag/embeddings.py) and [generation](../../app/rag/generation.py) services check it before every call. An empty list allows nobody. The permission covers a company, not a single model. See [allowed recipients](../security.md#allowed-recipients).
+
+## Accounts and audit
+
+### D19. An address counts only after proof
+
+Anyone can register a foreign address, so rights granted by email require a verified one. A [one-time token](../../app/modules/invitations/service.py) is bound to the address, lives for 72 hours and is stored as a digest. It goes to the address by mail and is never shown to the person who invites, because that person could otherwise confirm the address for someone else. Without a mail server the [operator](../../scripts/accounts.py) issues tokens.
+
+One token serves registration, confirmation and workspace invitations. Acceptance checks the current role of the sender again under the workspace lock. Registering with a token takes over an unverified account: it replaces the password and ends the sessions of whoever created it. Blocking is an operator command and keeps at least one active owner per workspace.
+
+### D20. Record changes with the change itself
+
+[Audit events](../../app/modules/audit/service.py) are written in the transaction they describe, so a rollback leaves no success behind. Refusals to members are recorded separately. Events have no foreign keys and survive the deletion of the workspace. They hold IDs, roles and setting values, never addresses, tokens or text. The API role can insert events and read those of workspaces its user owns. It has no right to change them. The table owner still can, so export the log if it must withstand the operator.
 
 ## Evaluation decisions
 

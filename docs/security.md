@@ -7,30 +7,67 @@
 | Threat | Control | Evidence |
 |---|---|---|
 | SQL injection | SQLAlchemy binds every value. Full-text queries pass through `websearch_to_tsquery`, never through string formatting | No raw SQL with user input in `app`. Ruff rule S608 rejects new cases |
-| Broken access control | Every route resolves the resource together with the caller's membership. Outsiders get 404 and insufficient roles 403 | `test_workspaces.py`, `test_chat.py`, `test_usage_and_analytics` |
+| Broken access control | Every route resolves the resource together with the caller's membership. Outsiders get 404 and insufficient roles 403. Row policies repeat the check in PostgreSQL | `test_workspaces.py`, `test_chat.py`, `test_roles.py` |
+| Stolen or foreign address | Rights by email need an address confirmed with a one-time token. Tokens are bound to the address, expire and are stored as digests | `test_access.py` |
+| Compromised process | Each process has its own database role and receives only the secrets it uses | `test_roles.py`, `test_containers_get_only_the_credentials_they_use` |
 | Prompt injection | Passages are escaped and separated from instructions. The model has no tools and only sees one workspace | `test_isolation.py` checks the exact text sent to the model |
 | Leaks between workspaces | Vector and keyword queries filter by workspace in SQL. Cache keys contain the workspace, and answers also the user | `test_isolation.py`, for each search mode and for the cache |
-| Token theft | Access tokens live for 15 minutes. Refresh tokens are stored as digests, rotate on use, and reuse of an old one ends the session | `test_auth.py`, `test_concurrency.py` |
+| Token theft | Access tokens live for 15 minutes. Refresh tokens are stored as digests, rotate on use, and reuse of an old one ends the session. Blocking a user ends all of them | `test_auth.py`, `test_concurrency.py`, `test_access.py` |
 | Malicious uploads | The type is taken from the content, not the name or header. 25 MB per file, 100 MiB for an unpacked DOCX and 50,000 chunks per document | `test_uploads.py`, `test_loaders.py`, `test_isolation.py` |
 | Resource exhaustion | Limits for requests, parallel answers, storage, spending and body size. Every external call has a timeout | `test_limits.py`, `test_budget.py` |
 | SSRF | [URL importer](../app/modules/documents/web.py) checks DNS results and numeric socket destinations at each hop. Document links are never crawled | [URL tests](../tests/unit/test_imports.py) |
 | Exposed secrets | Keys come from the environment and are `SecretStr`. Production refuses the example JWT key. CI scans dependencies and the whole Git history | `uv audit` and gitleaks found nothing on 2027-01-02 |
 | Private data in logs | Logs hold IDs, counts and durations. Tracebacks keep the exception type and frames but not the message, which can quote a document | `test_logs_hold_no_private_text` |
 
-## Web imports and workspace policies
+## Web imports
 
 Only members with upload rights can import a page. Requests go to public HTTP or HTTPS destinations on standard ports. The client rejects credentials in URLs, private or mixed DNS answers, HTTPS downgrades, compressed responses and oversized bodies. It follows at most five redirects under a single 15-second deadline. Cookies and environment proxies are disabled. Keep outbound firewall restrictions in place for organization-specific networks. Do not import URLs containing secrets. A remote server receives the requested path, query and network address of the fetching service.
 
-Migration 0009 enables [row policies](../migrations/versions/0009_workspace_rls.py) on tenant tables. Compose runs `python -m scripts.init_rls` after migrations and sets `REQUEST_RLS=true`. For a host API, run the same provisioning step with permission to create roles, then start the API with that flag. Standalone development defaults to application checks only. The integration suite provisions the role inside a rolled-back transaction.
+## Database roles and row policies
 
-After JWT validation, each authenticated transaction uses `SET LOCAL ROLE knowledgehub_request` plus a transaction-local user ID and the workspace ID when present in the route. New transactions and concurrent searches inherit the request identity. The policy checks current membership. API checks still enforce roles and ownership of private chats. Owner connections handle authentication, infrastructure metrics, migrations and workers. This protects against missing tenant predicates in application queries. A compromised database owner or an attacker able to reset the role remains outside this boundary.
+Migration 0009 enables [row policies](../migrations/versions/0009_workspace_rls.py) on tenant tables. Migration 0012 adds the author to the policies of conversations and messages. Citations and feedback only know the message and inherit its policy. [init_roles](../scripts/init_roles.py) runs after every migration, resets the grants and sets the passwords.
+
+| Role | Used by | Rights |
+|---|---|---|
+| `POSTGRES_USER` | init, operator commands | Owns the tables, changes the schema |
+| `knowledgehub_api` | API login | Accounts, sessions and invitations. No workspace data |
+| `knowledgehub_request` | API, inside a user's transaction. Cannot log in | Workspace data through row policies. Appends to the audit log |
+| `knowledgehub_worker` | Worker, OCR | Documents, jobs, spending and evaluation of every workspace. No accounts, sessions, chats or audit log |
+
+Beat only reaches Redis. [Compose](../docker-compose.prod.yml) passes each container the variables of its [settings class](../app/core/config.py), so Beat, OCR and the worker have no JWT secret, and OCR has no MiniMax key. All processes that read files share one S3 key. Redis has a single password, so anyone who holds it can read cached passages and send jobs.
+
+Production refuses to start the API without `REQUEST_RLS=true`. A host API in development connects as the table owner and relies on application checks. To try the policies there, run `python -m scripts.init_roles` and set the flag.
+
+After JWT validation, each authenticated transaction uses `SET LOCAL ROLE knowledgehub_request` plus a transaction-local user ID and the workspace ID when present in the route. New transactions and concurrent searches inherit the request identity. The policies check current membership and, for chats, the author. The API still enforces the roles inside a workspace. `/analytics` and `/metrics` call functions that return only counts.
+
+This protects against missing predicates in application queries. An attacker who runs arbitrary SQL inside the API can choose another user ID, because the API itself names the user.
+
+## Accounts
+
+| Event | Rule |
+|---|---|
+| Registration | Open in development. Production requires a one-time token unless `PROD_REGISTRATION=open` |
+| Confirming an address | `POST /auth/verification` mails a token to the address of the account. Accounts created before 0012 are unconfirmed |
+| Inviting | Admins invite up to admin, owners also owners. A new invitation replaces the pending one. The response never contains the token |
+| Accepting | Once, within 72 hours, by the account with that address. The sender must still have the right to grant the role and must not be blocked |
+| Adding directly | `POST /members` accepts confirmed addresses only |
+| Blocking | Operator command. Access tokens, refresh tokens and login stop at once. Running answers finish |
+
+Members who joined before 0012 keep their access. `email_verified` in the member list shows whose address is unconfirmed.
+
+## Audit log
+
+`GET /api/v1/workspaces/{id}/audit` shows an owner who changed members, roles, settings, limits and recipients, who invited whom, and what was deleted. Filter by `request_id`, which every response returns as `X-Request-ID`. A success is stored in the transaction of the change. A refusal to a member is stored with `result: denied`. Requests of outsiders and deletions of documents refused by role are not recorded.
+
+Events of a deleted workspace, blocking and operator commands are visible with `python -m scripts.accounts audit`. Events hold IDs, roles and setting values. Names of workspaces, addresses, tokens and text stay out.
 
 ## Limits
 
 | Limit | Default | Counted by | Response |
 |---|---|---|---|
 | All API requests | 600 per minute | IP | 429 |
-| Registration, login and refresh | 20 per minute | IP | 429 |
+| Registration, login, refresh and invitations | 20 per minute | IP | 429 |
+| Letters with tokens | 5 per minute | User | 429 |
 | Login | 20 per minute | Email, as a digest | 429 |
 | Requests with a token | 300 per minute | User | 429 |
 | `/search`, `/retrieve` | 60 per minute | User | 429 |
@@ -64,6 +101,15 @@ Answers are Markdown written by a model that has read untrusted documents. An in
 
 A workspace member can search published documents, including with a viewer role. The API checks membership before querying the embedding cache or sending a query to a provider. [Every search](../app/rag/retrieval/base.py) filters by workspace, published version and the workspace embedding model. Vector and hybrid modes also require the configured provider to match that model.
 
+### Allowed recipients
+
+`data_recipients` of a workspace lists the companies that may receive its text: `minimax`, `openai` and `voyage`. It applies to indexing, search queries, rewriting, reranking, summaries, answers, the economy model and fallback. The service reads the list from PostgreSQL before every call. Withdrawing a permission works for the next call and does not delete what a provider has already received.
+
+- A new workspace allows the providers of the configured models. A model in `LLM_FALLBACK_MODELS` receives nothing until the owner adds its company: `PATCH /workspaces/{id}` with `{"data_recipients":["minimax","openai"]}`.
+- After the operator changes a provider, existing workspaces answer `409 recipient_not_allowed` until their owners agree. Documents fail to index with the same code and can be reindexed afterwards. Optional search steps are skipped.
+- Migration 0012 allows existing workspaces their embedding provider and MiniMax.
+- The evaluation runner sends only the bundled fictional corpus and ignores the list.
+
 ### External processing
 
 With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk text during indexing and the API sends query text during search to the selected provider over HTTPS. A workspace rebuild sends the published documents through the same pipeline. Only use data approved for the selected service. Use public or fictional material for demos.
@@ -72,7 +118,7 @@ With `EMBEDDING_PROVIDER=openai` or `voyage`, the worker sends extracted chunk t
 - [Voyage embeddings](https://docs.voyageai.com/reference/embeddings-api) use `voyage-4` with separate document and query input types and truncation disabled.
 - The test provider makes no external API calls and has no semantic capabilities.
 
-`POST /ask` also sends the question and up to `context_top_k` passages with their filenames and section titles to the answer model. The default is `MiniMax-M3.1-Flash`. Fallback is disabled by default. Adding a model to `LLM_FALLBACK_MODELS` allows its provider to receive the same input if the primary model fails. Setting `OPENAI_API_KEY` alone only enables OpenAI embeddings.
+`POST /ask` also sends the question and up to `context_top_k` passages with their filenames and section titles to the answer model. The default is `MiniMax-M3.1-Flash`. Fallback is disabled by default. Adding a model to `LLM_FALLBACK_MODELS` sends the same input to its provider if the primary model fails and the workspace [allows that company](#allowed-recipients). Setting `OPENAI_API_KEY` alone only enables OpenAI embeddings.
 
 The utility model defaults to MiniMax. Reranking sends the query with up to 30 passages, at most 4,000 characters each, for `/search`, `/retrieve` and `/ask`. Query rewriting and keyword multi-query are off by default and send the query alone. Control these calls with `reranking_enabled`, `query_rewriting_enabled` and `multi_query_enabled`. Keyword searches skip query embeddings. A configured `LLM_COMPLEX_MODEL` receives the answer prompt for routed questions. OCR runs in the worker and extracted text follows the same provider rules as uploaded text.
 

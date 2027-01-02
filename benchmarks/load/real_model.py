@@ -17,7 +17,7 @@ import numpy as np
 from alembic import command
 from alembic.config import Config
 
-from app.core.config import Settings, get_settings
+from app.core.config import ApiSettings, get_api_settings
 from app.main import create_app, lifespan
 from app.rag.ingestion import IngestionService
 from tests.database import temporary_database
@@ -36,7 +36,7 @@ class Records(logging.Handler):
             self.events.append(record.__dict__)
 
 
-async def run(settings: Settings, count: int, parallel: int) -> None:
+async def run(settings: ApiSettings, count: int, parallel: int) -> None:
     app = create_app(settings)
     records = Records()
     transport = httpx.ASGITransport(app)
@@ -91,7 +91,7 @@ if __name__ == "__main__":
     parser.add_argument("--questions", type=int, default=12)
     parser.add_argument("--parallel", type=int, default=2)
     args = parser.parse_args()
-    real = get_settings()
+    real = get_api_settings()
     with temporary_database() as disposable:
         configured = disposable.model_copy(
             update={

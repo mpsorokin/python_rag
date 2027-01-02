@@ -100,6 +100,7 @@ class LimitedProvider(LLMProvider):
     def __init__(self, provider: LLMProvider, meter: Meter):
         self.provider = provider
         self.name = provider.name
+        self.vendor = provider.vendor
         self.meter = meter
 
     def cost(self, usage: TokenUsage) -> Decimal:

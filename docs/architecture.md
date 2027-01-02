@@ -32,7 +32,7 @@ flowchart LR
     Grafana --> Jaeger
 ```
 
-[Compose](../docker-compose.yml) runs one Redis server with two logical databases by default. Its one-shot init service applies migrations, provisions the transaction role for [row-level security](security.md#web-imports-and-workspace-policies) and creates the bucket. [FastAPI lifespan](../app/main.py) owns long-lived clients. [Celery tasks](../app/workers/celery_app.py) bridge the broker to async services. The API can search previously indexed data during a Redis outage. New jobs need the broker to recover. [Monitoring](search-lab.md#monitoring) is an optional Compose overlay.
+[Compose](../docker-compose.yml) runs one Redis server with two logical databases by default. Its one-shot init service applies migrations, provisions the [database roles](security.md#database-roles-and-row-policies) and creates the bucket. [FastAPI lifespan](../app/main.py) owns long-lived clients. [Celery tasks](../app/workers/celery_app.py) bridge the broker to async services. The API can search previously indexed data during a Redis outage. New jobs need the broker to recover. [Monitoring](search-lab.md#monitoring) is an optional Compose overlay.
 
 ## Entity relationships
 
@@ -61,6 +61,8 @@ erDiagram
     workspaces ||--o{ budget_reservations : reserves
     workspaces ||--o{ evaluation_runs : funds
     evaluation_runs ||--o{ evaluation_results : records
+    workspaces |o--o{ invitations : offers
+    users |o--o{ invitations : sends
     workspace_members {
         uuid workspace_id PK,FK
         uuid user_id PK,FK
@@ -92,7 +94,7 @@ erDiagram
     }
 ```
 
-- **Access.** [Dependencies](../app/modules/workspaces/dependencies.py) check membership and role. A chat additionally requires its author. Composite foreign keys in [documents](../app/modules/documents/models.py) and [conversations](../app/modules/conversations/models.py) reject mismatched parents. These constraints do not filter reads.
+- **Access.** [Dependencies](../app/modules/workspaces/dependencies.py) check membership and role. A chat additionally requires its author. [Row policies](security.md#database-roles-and-row-policies) repeat both checks. The `audit_events` table has no foreign keys, so the diagram leaves it out. Composite foreign keys in [documents](../app/modules/documents/models.py) and [conversations](../app/modules/conversations/models.py) reject mismatched parents. These constraints do not filter reads.
 - **Evidence.** A message source keeps a snapshot. Deletion sets the corresponding document or chunk ID to null. The excerpt survives until the conversation is deleted.
 - **Evaluation.** The [runner](../app/modules/evaluations/runner.py) charges the requesting workspace and searches a separate memberless [index](../app/modules/evaluations/index.py) of the bundled corpus. Its versions have no ingestion jobs. Results survive index removal.
 

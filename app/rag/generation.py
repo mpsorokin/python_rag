@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
+from dataclasses import replace
 from time import perf_counter
 from typing import Annotated, Any
 from uuid import UUID
@@ -28,10 +29,12 @@ from app.providers.llm.base import (
 from app.providers.llm.errors import (
     LLMIncompleteError,
     LLMInvalidJSONError,
+    LLMRecipientError,
     LLMRefusalError,
     LLMTimeoutError,
     LLMUnavailableError,
 )
+from app.providers.recipients import RecipientPolicy
 from app.rag.tokens import estimate_tokens
 
 logger = logging.getLogger(__name__)
@@ -46,12 +49,18 @@ class LLMService:
         record: UsageRecorder,
         budget: Budget | None = None,
         economy: LLMProvider | None = None,
+        policy: RecipientPolicy | None = None,
     ) -> None:
-        """The economy model answers for workspaces that prefer it to a refusal."""
+        """The economy model answers for workspaces that prefer it to a refusal.
+
+        The policy names the companies that may receive the text of a workspace. Only calls
+        without workspace data, such as evaluation, do without it.
+        """
         self._provider = provider
         self._record = record
         self._budget = budget
         self._economy = economy
+        self._policy = policy
 
     async def generate(
         self,
@@ -65,6 +74,11 @@ class LLMService:
     ) -> LLMResult:
         """Return visible text. It may be cut short, which the stop reason tells."""
 
+        if self._policy is not None:
+            options = replace(options, recipients=await self._policy(workspace_id))
+            if not self._provider.permitted(options.recipients):
+                raise LLMRecipientError
+
         async def call(provider: LLMProvider) -> LLMResult:
             return await self._call(
                 provider, workspace_id, operation, messages, options, prompt_version, on_text
@@ -73,7 +87,10 @@ class LLMService:
         if self._budget is None:
             return await call(self._provider)
         amount = self._provider.max_cost(messages, options)
+        # Do not reserve the price of a model that may not receive the text.
         economy = self._economy
+        if economy and not economy.permitted(options.recipients):
+            economy = None
         economy_amount = economy.max_cost(messages, options) if economy else None
         async with self._budget.hold(workspace_id, amount, economy_amount) as hold:
             return await call(economy if hold.economy and economy else self._provider)

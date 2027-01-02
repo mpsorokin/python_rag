@@ -43,6 +43,7 @@ class ModelAdapter(LLMProvider):
     def __init__(self, model: ModelCapabilities) -> None:
         self.model = model
         self.name = model.name
+        self.vendor = model.vendor
         self._reported: set[str] = set()
 
     def cost(self, usage: TokenUsage) -> Decimal:

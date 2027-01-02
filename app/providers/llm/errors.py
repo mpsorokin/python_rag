@@ -8,6 +8,7 @@ import re
 from http import HTTPStatus
 
 from app.core.exceptions import AppError
+from app.providers.recipients import NOT_ALLOWED, NOT_ALLOWED_MESSAGE
 
 
 class LLMError(AppError):
@@ -54,6 +55,14 @@ class LLMAccountError(LLMError):
 
     code = "llm_account_error"
     fallback = True
+
+
+class LLMRecipientError(LLMError):
+    """Optional steps degrade on it like on any other LLMError."""
+
+    status_code = HTTPStatus.CONFLICT
+    code = NOT_ALLOWED
+    public_message = NOT_ALLOWED_MESSAGE
 
 
 class LLMRefusalError(LLMError):

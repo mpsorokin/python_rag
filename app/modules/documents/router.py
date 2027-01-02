@@ -166,6 +166,7 @@ async def get_document(
 async def delete_document(
     document_id: UUID,
     ctx: DocumentAdminContext,
+    user: CurrentUser,
     session: Session,
     storage: Storage,
     background: BackgroundTasks,
@@ -174,7 +175,7 @@ async def delete_document(
 
     Пример — `DELETE /api/v1/documents/{document_id}`
     """
-    await service.delete_document(session, ctx, document_id)
+    await service.delete_document(session, user.id, ctx, document_id)
     background.add_task(discard_files, storage, service.document_prefix(ctx, document_id))
 
 

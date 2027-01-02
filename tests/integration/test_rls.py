@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db import rls
-from scripts.init_rls import grant_role
+from scripts.init_roles import grant_roles
 from tests.integration.helpers import create_workspace, invite, sign_up, upload
 
 pytestmark = pytest.mark.integration
@@ -18,7 +18,7 @@ async def test_unfiltered_sql_is_restricted(
     app: FastAPI, connection: AsyncConnection, client: AsyncClient
 ) -> None:
     # Roll back the role and grants with the test's outer transaction.
-    await grant_role(connection)
+    await grant_roles(connection)
     owner = await sign_up(client)
     outsider = await sign_up(client, "other@example.com")
     client.headers.update(owner.headers)

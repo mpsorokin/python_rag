@@ -67,7 +67,7 @@ Both providers return 1024 coordinates. Each successful API batch records actual
 
 Model IDs, capabilities and list prices live in [`models.toml`](app/providers/llm/models.toml). Set `LLM_ANSWER_MODEL=fake`, `LLM_UTILITY_MODEL=fake` and `LLM_FALLBACK_MODELS=` to work offline. **The models receive the question and the selected document passages.**
 
-`LLM_FALLBACK_MODELS` is empty by default. To enable fallback for answers, list model IDs in order, separated by commas. Only models with a configured API key are eligible. Utility calls never switch models.
+`LLM_FALLBACK_MODELS` is empty by default. To enable fallback for answers, list model IDs in order, separated by commas. Only models with a configured API key are eligible, and only for workspaces whose owner [allows that company](docs/security.md#allowed-recipients) in `data_recipients`. Utility calls never switch models.
 
 ## First login and workspace
 
@@ -81,7 +81,7 @@ Open [Swagger UI](http://localhost:8000/docs). All paths below are relative to `
 
 2. Paste the `access_token` value into **Authorize**. Check your profile with `GET /auth/me`. Outside Swagger, send the `Authorization: Bearer <access_token>` header.
 3. Create a workspace with `POST /workspaces` and the body `{"name": "Engineering"}`. The creator gets the `owner` role. Save the `id` from the response.
-4. Register a second user. Call `POST /workspaces/{workspace_id}/members` with the body `{"email": "bob@example.com", "role": "member"}`. A registered user gets access immediately. No email invitations are sent.
+4. Register a second user. Only a confirmed address can get access. Print a one-time token with `docker compose run --rm --no-deps init python -m scripts.accounts invite bob@example.com`, log in as Bob and send `{"token": "..."}` to `POST /auth/invitations/accept`. Then, as the owner, call `POST /workspaces/{workspace_id}/members` with the body `{"email": "bob@example.com", "role": "member"}`.
 
 ### Sessions
 
@@ -93,6 +93,9 @@ Rotation is strict. Reusing an old refresh token revokes the whole chain, includ
 
 - Every member can see their workspace. For outsiders the API returns `404`. A member without sufficient permissions gets `403`.
 - `admin` and `owner` can list and manage members. To change a role or remove a member, use `PATCH` and `DELETE /workspaces/{workspace_id}/members/{user_id}`. The available roles are `viewer`, `member`, `admin` and `owner`.
+- With [SMTP configured](.env.example), `POST /workspaces/{workspace_id}/invitations` mails a one-time token instead. It works for people without an account, who send it as `invitation` when they register.
+- An `owner` can read who changed access, limits or data with `GET /workspaces/{workspace_id}/audit`.
+- Production [closes registration](docs/deployment.md#accounts) and lets the operator block users.
 - Only an `owner` can change settings, delete the workspace, and appoint or remove owners. An attempt to demote or remove the last owner returns `409`.
 - `PATCH /workspaces/{workspace_id}` accepts partial changes, for example `{"settings":{"chunk_size":256,"chunk_overlap":32}}`. The server validates the result after merging it with the current settings. The overlap must be smaller than the chunk size, and `context_top_k` cannot exceed `retrieval_top_k`. The embedding model and index version are read-only.
 - Lists accept `page` and `page_size`. The default is the first page of 20 items, with a maximum of 100 per page. The response contains `items`, `total`, `page` and `page_size`.

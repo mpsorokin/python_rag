@@ -14,7 +14,7 @@ from sqlalchemy import text
 from app.api import health, metrics
 from app.api.docs import errors
 from app.api.limits import IpLimit
-from app.core.config import Settings, get_settings
+from app.core.config import ApiSettings, get_api_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
@@ -22,19 +22,23 @@ from app.core.security import hash_password
 from app.core.tracing import exporter
 from app.db import rls
 from app.db.session import create_engine, create_session_factory
+from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.conversations.router import router as conversation_router
 from app.modules.documents.router import router as document_router
 from app.modules.evaluations.router import router as evaluation_router
+from app.modules.invitations.router import router as invitation_router
 from app.modules.search.router import router as search_router
 from app.modules.usage.budget import Budget
 from app.modules.usage.router import router as usage_router
 from app.modules.usage.service import usage_recorder
+from app.modules.workspaces.recipients import recipient_policy
 from app.modules.workspaces.router import router as workspace_router
 from app.providers.cache.redis import RedisCache, create_redis
 from app.providers.limits import RequestLimiter, Throttle
 from app.providers.llm.factory import create_budget_llm, create_llm, create_utility_llm
 from app.providers.llm.fallback import FallbackLLMProvider
+from app.providers.mail import create_mailer
 from app.providers.storage.s3 import S3FileStorage, create_s3_client
 from app.rag.embeddings import create_embeddings
 from app.rag.generation import LLMService
@@ -46,7 +50,7 @@ from app.workers.broker import EVALUATE, OCR, create_celery, send_job
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create clients without requiring external services to be reachable at startup."""
-    settings: Settings = app.state.settings
+    settings: ApiSettings = app.state.settings
     app.state.dummy_password_hash = await hash_password(secrets.token_urlsafe(32))
     engine = create_engine(settings)
     if settings.request_rls:
@@ -57,6 +61,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     throttle = Throttle(redis, "minimax", settings.minimax_rpm)
     economy = create_budget_llm(settings, throttle)
     app.state.limiter = RequestLimiter(redis)
+    app.state.mailer = create_mailer(settings)
+    policy = recipient_policy(app.state.session_factory)
 
     def utility(timeout: float, *, background: bool = False) -> aclosing[FallbackLLMProvider]:
         return aclosing(create_utility_llm(settings, timeout, throttle, background=background))
@@ -91,7 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             record = usage_recorder(app.state.session_factory, settings)
             budget = Budget(app.state.session_factory, settings)
             effort = settings.llm_utility_effort
-            app.state.llm = LLMService(llm, record, budget, economy)
+            app.state.llm = LLMService(llm, record, budget, economy, policy)
             app.state.complex_llm = None
             if settings.llm_complex_model:
                 complex_settings = settings.model_copy(
@@ -103,10 +109,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 routed = await optional.enter_async_context(
                     aclosing(create_llm(complex_settings, throttle))
                 )
-                app.state.complex_llm = LLMService(routed, record, budget, economy)
-            app.state.summarizer = LLMService(summary, record, budget)
-            app.state.rewriter = LLMQueryRewriter(LLMService(rewriting, record, budget), effort)
-            app.state.reranker = LLMReranker(LLMService(reranking, record, budget), effort)
+                app.state.complex_llm = LLMService(routed, record, budget, economy, policy)
+            app.state.summarizer = LLMService(summary, record, budget, policy=policy)
+            app.state.rewriter = LLMQueryRewriter(
+                LLMService(rewriting, record, budget, policy=policy), effort
+            )
+            app.state.reranker = LLMReranker(
+                LLMService(reranking, record, budget, policy=policy), effort
+            )
 
             async def check_postgres() -> None:
                 async with engine.connect() as connection:
@@ -131,8 +141,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await engine.dispose()
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or get_settings()
+def create_app(settings: ApiSettings | None = None) -> FastAPI:
+    settings = settings or get_api_settings()
     configure_logging(settings.log_level)
 
     app = FastAPI(
@@ -151,6 +161,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for router in (
         auth_router,
         workspace_router,
+        invitation_router,
+        audit_router,
         document_router,
         conversation_router,
         search_router,

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.pagination import Page, Pagination, paginate
@@ -31,7 +31,12 @@ async def list_members(
     session: AsyncSession, ctx: WorkspaceContext, params: Pagination
 ) -> Page[MemberResponse]:
     query = (
-        select(WorkspaceMember.user_id, User.email, WorkspaceMember.role)
+        select(
+            WorkspaceMember.user_id,
+            User.email,
+            User.email_verified_at.is_not(None).label("email_verified"),
+            WorkspaceMember.role,
+        )
         .join(User)
         .where(WorkspaceMember.workspace_id == ctx.workspace_id)
         .order_by(WorkspaceMember.created_at, WorkspaceMember.user_id)
@@ -41,26 +46,32 @@ async def list_members(
 
 async def get_member(
     session: AsyncSession, ctx: WorkspaceContext, user_id: UUID
-) -> tuple[WorkspaceMember, str]:
+) -> tuple[WorkspaceMember, str, bool]:
     result = await session.execute(
-        select(WorkspaceMember, User.email)
+        select(WorkspaceMember, User.email, User.email_verified_at.is_not(None))
         .join(User)
         .where(WorkspaceMember.workspace_id == ctx.workspace_id, WorkspaceMember.user_id == user_id)
     )
     row = result.one_or_none()
     if row is None:
         raise MemberNotFoundError("Member not found")
-    return row[0], row[1]
+    return row[0], row[1], row[2]
 
 
-async def count_owners(session: AsyncSession, ctx: WorkspaceContext) -> int:
-    return (
+async def has_other_owner(session: AsyncSession, ctx: WorkspaceContext, user_id: UUID) -> bool:
+    """A blocked owner cannot act. Call it under the lock of the workspace."""
+    return bool(
         await session.scalar(
-            select(func.count())
-            .select_from(WorkspaceMember)
-            .where(
-                WorkspaceMember.workspace_id == ctx.workspace_id, WorkspaceMember.role == Role.OWNER
+            select(
+                select(WorkspaceMember)
+                .join(User)
+                .where(
+                    WorkspaceMember.workspace_id == ctx.workspace_id,
+                    WorkspaceMember.user_id != user_id,
+                    WorkspaceMember.role == Role.OWNER,
+                    User.blocked_at.is_(None),
+                )
+                .exists()
             )
         )
-        or 0
     )

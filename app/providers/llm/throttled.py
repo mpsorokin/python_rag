@@ -24,6 +24,7 @@ class ThrottledLLMProvider(LLMProvider):
         self._background = background
         self._max_wait = max_wait
         self.name = provider.name
+        self.vendor = provider.vendor
 
     def cost(self, usage: TokenUsage) -> Decimal:
         return self._provider.cost(usage)

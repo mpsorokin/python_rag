@@ -7,7 +7,7 @@ from uuid import UUID
 
 from celery import Celery
 
-from app.core.config import Settings
+from app.core.config import BrokerSettings
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ RECOVER = "knowledgehub.recover"
 CLEANUP = "knowledgehub.cleanup"
 
 
-def create_celery(settings: Settings) -> Celery:
+def create_celery(settings: BrokerSettings) -> Celery:
     password = quote(settings.redis_password.get_secret_value(), safe="")
     url = f"redis://:{password}@{settings.redis_host}:{settings.redis_port}/{settings.redis_broker_db}"
     app = Celery("knowledgehub", broker=url)

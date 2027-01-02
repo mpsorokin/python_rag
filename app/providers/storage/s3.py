@@ -10,7 +10,7 @@ from aiobotocore.config import AioConfig
 from aiohttp import ClientConnectionError
 from botocore.exceptions import BotoCoreError, ClientError
 
-from app.core.config import Settings
+from app.core.config import StoreSettings
 from app.providers.storage.base import StorageUnavailableError, StoredFileNotFoundError
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from types_aiobotocore_s3.type_defs import ObjectIdentifierTypeDef
 
 
-def create_s3_client(settings: Settings) -> "AbstractAsyncContextManager[S3Client]":
+def create_s3_client(settings: StoreSettings) -> "AbstractAsyncContextManager[S3Client]":
     session = aioboto3.Session(
         aws_access_key_id=settings.s3_access_key.get_secret_value(),
         aws_secret_access_key=settings.s3_secret_key.get_secret_value(),

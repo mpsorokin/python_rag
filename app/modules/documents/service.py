@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.modules.audit.service import record
 from app.modules.documents import repository
 from app.modules.documents.errors import DuplicateDocumentError, QuotaExceededError
 from app.modules.documents.models import Document, DocumentVersion, IngestionJob
@@ -85,10 +86,19 @@ async def reindex_document(
     return response, job_id
 
 
-async def delete_document(session: AsyncSession, ctx: WorkspaceContext, document_id: UUID) -> None:
+async def delete_document(
+    session: AsyncSession, actor_id: UUID, ctx: WorkspaceContext, document_id: UUID
+) -> None:
     # Publishing locks the workspace before the document. Keep the same order here.
     await bump_index_version(session, ctx)
     await repository.delete_document(session, ctx, document_id)
+    await record(
+        session,
+        "document.delete",
+        actor_id=actor_id,
+        workspace_id=ctx.workspace_id,
+        object_id=document_id,
+    )
     await session.commit()
 
 

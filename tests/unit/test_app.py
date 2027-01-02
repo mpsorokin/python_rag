@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel
 
 from app.api.health import ReadinessProbe, get_readiness_probe
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.core.exceptions import AppError
 from app.core.logging import JsonFormatter
 from app.main import create_app
@@ -38,7 +38,7 @@ async def _hang() -> None:
 
 
 @pytest.fixture
-def app(fake_settings: Settings) -> FastAPI:
+def app(fake_settings: ApiSettings) -> FastAPI:
     app = create_app(fake_settings)
 
     @app.get("/boom")

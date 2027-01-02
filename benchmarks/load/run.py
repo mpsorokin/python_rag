@@ -129,7 +129,6 @@ async def refresh_tokens() -> None:
 async def prepare() -> None:
     accounts = []
     async with httpx.AsyncClient(base_url=f"{HOST}/api/v1", timeout=60) as api:
-        path = ""
         for number in range(20):
             account = {
                 "email": f"load{number}-{uuid4().hex[:8]}@example.com",
@@ -137,15 +136,18 @@ async def prepare() -> None:
             }
             (await api.post("/auth/register", json=account)).raise_for_status()
             accounts.append(account)
-            if not path:
-                token = await sign_in(api, account)
-                owner = {"Authorization": f"Bearer {token}"}
-                created = await api.post("/workspaces", json={"name": "Load"}, headers=owner)
-                path = created.raise_for_status().json()["id"]
-            else:
-                member = {"email": account["email"], "role": "member"}
-                added = await api.post(f"/workspaces/{path}/members", json=member, headers=owner)
-                added.raise_for_status()
+        # Only verified addresses can join. The stack has no mail server.
+        psql = ["psql", "-U", "knowledgehub", "-c"]
+        await asyncio.to_thread(
+            compose, "exec", "-T", "postgres", *psql, "UPDATE users SET email_verified_at = now()"
+        )
+        owner = {"Authorization": f"Bearer {await sign_in(api, accounts[0])}"}
+        created = await api.post("/workspaces", json={"name": "Load"}, headers=owner)
+        path = created.raise_for_status().json()["id"]
+        for account in accounts[1:]:
+            member = {"email": account["email"], "role": "member"}
+            added = await api.post(f"/workspaces/{path}/members", json=member, headers=owner)
+            added.raise_for_status()
     TARGET.write_text(json.dumps({"host": HOST, "workspace": path, "accounts": accounts}))
     await refresh_tokens()
     async with client() as api:

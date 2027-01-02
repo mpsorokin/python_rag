@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.workspaces.dependencies import ViewerContext
 from app.providers.limits import RequestLimiter, Rule
@@ -31,7 +31,7 @@ def client_ip(request: Request) -> str:
     return host
 
 
-def _state(request: Request) -> tuple[RequestLimiter, Settings]:
+def _state(request: Request) -> tuple[RequestLimiter, ApiSettings]:
     return request.app.state.limiter, request.app.state.settings
 
 
@@ -50,6 +50,11 @@ async def limit_login(request: Request, email: str) -> None:
     limiter, settings = _state(request)
     digest = sha256(email.encode()).hexdigest()
     await limiter.check(Rule("login_email", digest, settings.rate_limit.login_email))
+
+
+async def limit_mail(request: Request, user_id: UUID) -> None:
+    limiter, settings = _state(request)
+    await limiter.check(Rule("mail_user", user_id, settings.rate_limit.mail_user))
 
 
 async def limit_search(request: Request, user: CurrentUser) -> None:

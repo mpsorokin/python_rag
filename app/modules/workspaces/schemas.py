@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.modules.auth.schemas import NormalizedEmail
 from app.modules.workspaces.models import Role, Workspace
+from app.providers.recipients import Recipient
 from app.rag.chunking.base import ChunkStrategy
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -78,6 +79,11 @@ class WorkspaceCreate(BaseModel):
 
     name: Name
     settings: NewSettings = Field(default_factory=NewSettings)
+    data_recipients: list[Recipient] | None = Field(
+        default=None,
+        description="Компании, которым можно отправлять текст пространства. По умолчанию "
+        "поставщики текущих моделей без запасных",
+    )
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))
@@ -106,12 +112,14 @@ class SettingsPatch(TypedDict, total=False):
 class WorkspacePatch(TypedDict, total=False):
     name: Name
     settings: SettingsPatch
+    data_recipients: list[Recipient]
 
 
 class WorkspaceResponse(BaseModel):
     id: UUID
     name: str
     settings: WorkspaceSettings
+    data_recipients: list[str]
     embedding_model: str
     index_version: int
     created_at: datetime
@@ -123,6 +131,7 @@ class WorkspaceResponse(BaseModel):
             id=workspace.id,
             name=workspace.name,
             settings=WorkspaceSettings.model_validate(workspace.settings),
+            data_recipients=workspace.data_recipients,
             embedding_model=workspace.embedding_model,
             index_version=workspace.index_version,
             created_at=workspace.created_at,
@@ -146,4 +155,5 @@ class MemberPatch(BaseModel):
 class MemberResponse(BaseModel):
     user_id: UUID
     email: str
+    email_verified: bool
     role: Role

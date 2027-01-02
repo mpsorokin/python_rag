@@ -22,6 +22,7 @@ from app.providers.llm.base import (
     TokenUsage,
 )
 from app.providers.llm.errors import LLMUnavailableError
+from app.providers.recipients import LOCAL
 from app.rag.generation import LLMService
 from app.rag.reranking import MAX_CANDIDATES, LLMReranker, NoopReranker, Reranker, reorder
 from app.rag.retrieval.base import Found
@@ -100,6 +101,7 @@ def test_reorder_checks_the_list_from_the_model() -> None:
 
 class ScriptedLLM(LLMProvider):
     name = "scripted"
+    vendor = LOCAL
 
     def __init__(self, text: str) -> None:
         self.text = text

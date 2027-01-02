@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import Effort
 from app.providers.llm.errors import LLMUnavailableError
+from app.providers.recipients import LOCAL, allows
 
 
 class StopReason(StrEnum):
@@ -34,6 +35,8 @@ class GenerationOptions:
     reasoning_tokens: int = 0
     temperature: float | None = None
     json_object: bool = False
+    # Companies allowed to receive this prompt. None lifts the restriction.
+    recipients: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -107,9 +110,19 @@ class ModelCapabilities(BaseModel):
     max_output_tokens: int = Field(ge=1)
     usd_per_million: Prices
 
+    @property
+    def vendor(self) -> str:
+        """Who receives the prompt. Every model on the MiniMax platform counts as MiniMax."""
+        return LOCAL if self.endpoint == "fake" else self.endpoint.split("-")[0]
+
 
 class LLMProvider(Protocol):
     name: str
+    # No default: a provider that does not say where the text goes must fail, not pass.
+    vendor: str
+
+    def permitted(self, recipients: frozenset[str] | None) -> bool:
+        return allows(recipients, self.vendor)
 
     def cost(self, usage: TokenUsage) -> Decimal:
         """List price of a call. With several candidate models, the highest one."""

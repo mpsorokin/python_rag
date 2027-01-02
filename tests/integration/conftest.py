@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.db.session import create_engine
 from app.main import create_app, lifespan
 from app.modules.usage.service import usage_recorder
@@ -20,13 +20,14 @@ from app.rag.ingestion import IngestionService
 from app.rag.reranking import LLMReranker
 from app.rag.rewriting import LLMQueryRewriter
 from tests.database import temporary_database
+from tests.integration.helpers import OUTBOX
 
 if TYPE_CHECKING:
     from types_aiobotocore_s3 import S3Client
 
 
 @pytest.fixture(scope="session")
-def db_settings() -> Iterator[Settings]:
+def db_settings() -> Iterator[ApiSettings]:
     with temporary_database() as settings:
         config = Config("alembic.ini")
         config.attributes["database_url"] = settings.database_url
@@ -35,7 +36,7 @@ def db_settings() -> Iterator[Settings]:
 
 
 @pytest.fixture
-async def connection(db_settings: Settings) -> AsyncIterator[AsyncConnection]:
+async def connection(db_settings: ApiSettings) -> AsyncIterator[AsyncConnection]:
     engine = create_engine(db_settings)
     try:
         async with engine.connect() as conn:
@@ -86,7 +87,7 @@ def sequential_searches() -> Iterator[None]:
 
 @pytest.fixture
 async def app(
-    db_settings: Settings, connection: AsyncConnection, sequential_searches: None
+    db_settings: ApiSettings, connection: AsyncConnection, sequential_searches: None
 ) -> AsyncIterator[FastAPI]:
     app = create_app(db_settings)
     async with lifespan(app), create_s3_client(db_settings) as s3:
@@ -97,6 +98,7 @@ async def app(
         storage = TrackingStorage(s3, db_settings.s3_bucket)
         app.state.storage = storage
         use_inline_worker(app)
+        app.state.mailer = OUTBOX
         record = usage_recorder(app.state.session_factory)
         utility = LLMService(create_utility_llm(db_settings, 5), record)
         app.state.llm = LLMService(create_llm(db_settings), record)
@@ -115,17 +117,18 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 
 @pytest.fixture
-def isolated_db(db_settings: Settings) -> Iterator[Settings]:
+def isolated_db(db_settings: ApiSettings) -> Iterator[ApiSettings]:
     # Concurrent requests need independent commits. Clone the migrated database per test.
     with temporary_database(template=db_settings.postgres_db) as settings:
         yield settings
 
 
 @pytest.fixture
-async def concurrent_app(isolated_db: Settings) -> AsyncIterator[FastAPI]:
+async def concurrent_app(isolated_db: ApiSettings) -> AsyncIterator[FastAPI]:
     app = create_app(isolated_db)
     async with lifespan(app):
         use_inline_worker(app)
+        app.state.mailer = OUTBOX
         yield app
 
 

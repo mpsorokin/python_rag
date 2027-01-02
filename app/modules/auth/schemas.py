@@ -18,6 +18,12 @@ class Credentials(BaseModel):
 
 class Registration(Credentials):
     password: SecretStr = Field(min_length=8, max_length=256)
+    invitation: SecretStr | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        description="Одноразовый токен из приглашения. Обязателен при закрытой регистрации",
+    )
 
 
 class RefreshRequest(BaseModel):
@@ -31,6 +37,7 @@ class UserResponse(BaseModel):
 
     id: UUID
     email: str
+    email_verified: bool
     created_at: datetime
 
 

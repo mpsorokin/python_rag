@@ -12,6 +12,7 @@ from starlette.types import Message as ASGIMessage
 
 from app.modules.conversations.models import Conversation
 from app.providers.llm.base import GenerationOptions, LLMProvider, Message, StreamEvent, TextDelta
+from app.providers.recipients import LOCAL
 from app.rag.tokens import estimate_tokens
 from tests.integration.helpers import create_workspace, invite, sign_up, upload
 from tests.integration.test_ask import StubLLM, install
@@ -124,6 +125,7 @@ async def test_long_chat_uses_bounded_history_and_regeneration_excludes_future(
 
 class SlowStream(LLMProvider):
     name = "slow"
+    vendor = LOCAL
 
     def __init__(self) -> None:
         self.closed = asyncio.Event()

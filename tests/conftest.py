@@ -5,7 +5,7 @@ import httpx
 import httpx2
 import pytest
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -39,9 +39,9 @@ def restore_logging() -> Iterator[None]:
 
 
 @pytest.fixture
-def fake_settings() -> Settings:
+def fake_settings() -> ApiSettings:
     """Use unreachable hosts and ignore .env."""
-    return Settings(
+    return ApiSettings(
         _env_file=None,
         environment="test",
         jwt_secret="test-only-secret-for-signing-access-tokens",

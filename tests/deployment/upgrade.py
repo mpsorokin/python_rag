@@ -24,7 +24,7 @@ from app.modules.documents.uploads import MAX_FILE_BYTES
 from scripts import smoke
 from scripts.release_image import read_manifest, revision, verify
 from scripts.snapshot import snapshot
-from tests.deployment.rehearse import compose_command, free_port, prepare_environment
+from tests.deployment.rehearse import compose_command, free_port, invite, prepare_environment
 
 FORGED_IP = "203.0.113.9"
 COLUMNS = (
@@ -38,6 +38,7 @@ class Release:
     command: list[str]
     project: str
     tag: str
+    tree: Path
 
     def run(self, *args: str, stdin: str | None = None, ok: bool = True) -> str:
         result = subprocess.run(  # noqa: S603
@@ -83,10 +84,13 @@ def client(url: str = "", verify: ssl.SSLContext | bool = True) -> httpx.Client:
     )
 
 
-def sign_up(email: str) -> tuple[dict[str, str], httpx.Client]:
+def sign_up(release: Release, email: str) -> tuple[dict[str, str], httpx.Client]:
     account = {"email": email, "password": secrets.token_hex(16)}
     api = client()
-    api.post("/auth/register", json=account).raise_for_status()
+    # Releases before 0012 have open registration only.
+    closed = (release.tree / "scripts/accounts.py").exists()
+    invitation = {"invitation": invite(release.command, email)} if closed else {}
+    api.post("/auth/register", json=account | invitation).raise_for_status()
     return account, api
 
 
@@ -294,7 +298,7 @@ def exercise(
     old: Release, new: Release, restored: Release, archive: Path, manifest: dict[str, Any]
 ) -> dict[str, Any]:
     old.up("api")
-    account, api = sign_up("release@example.com")
+    account, api = sign_up(old, "release@example.com")
     data = seed(api, account)
     old.run("stop", "worker")
     queued = upload(api, data.path, "queued.txt")
@@ -334,7 +338,7 @@ def exercise(
     timings = check_proxy(new, data)
 
     # A separate account: unreadable new data must not hide the state of the old data.
-    other, newcomer = sign_up("new@example.com")
+    other, newcomer = sign_up(new, "new@example.com")
     sign_in(newcomer, other)
     space = newcomer.post("/workspaces", json={"name": "new"}).raise_for_status().json()["id"]
     created = upload(newcomer, f"/workspaces/{space}", "created-by-new.txt")
@@ -412,9 +416,11 @@ def main() -> None:
     project = f"kh-upgrade-{uuid4().hex[:12]}"
     restore = project + "-restore"
     previous = args.previous_tree
-    new = Release(compose_command(Path(), project, "docker-compose.proxy.yml"), project, tag)
-    old = Release(compose_command(previous, project), project, args.previous_tag)
-    restored = Release(compose_command(previous, restore), restore, args.previous_tag)
+    new = Release(
+        compose_command(Path(), project, "docker-compose.proxy.yml"), project, tag, Path()
+    )
+    old = Release(compose_command(previous, project), project, args.previous_tag, previous)
+    restored = Release(compose_command(previous, restore), restore, args.previous_tag, previous)
     with tempfile.TemporaryDirectory() as folder:
         try:
             report = exercise(old, new, restored, Path(folder) / "snapshot.tar.gz", manifest)

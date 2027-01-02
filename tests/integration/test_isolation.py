@@ -10,7 +10,7 @@ from app.modules.usage.service import usage_recorder
 from app.rag.generation import LLMService
 from app.rag.reranking import LLMReranker
 from app.rag.rewriting import LLMQueryRewriter
-from tests.integration.helpers import Account, SpyLLM, create_workspace, sign_up, upload
+from tests.integration.helpers import Account, SpyLLM, create_workspace, sign_up, upload, verify
 
 pytestmark = pytest.mark.integration
 
@@ -119,6 +119,7 @@ async def test_cache_is_not_shared_between_workspaces_and_users(
     empty = await ask(client, path, question["question"])
     assert empty["status"] == "insufficient_context" and not own.sent
     # A second member shares the workspace but not the cached answer of the first one.
+    await verify(client, attacker)
     invited = {"email": attacker.email, "role": "viewer"}
     added = await client.post(f"{foreign}/members", json=invited, headers=victim_headers)
     assert added.status_code == 201

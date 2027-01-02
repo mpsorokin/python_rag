@@ -3,7 +3,7 @@
 import asyncio
 import logging
 
-from app.core.config import get_settings
+from app.core.config import get_init_settings
 from app.core.logging import configure_logging
 from app.providers.storage.s3 import create_s3_client
 
@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 async def main() -> None:
-    settings = get_settings()
+    settings = get_init_settings()
     configure_logging(settings.log_level)
     async with create_s3_client(settings) as s3:
         buckets = await s3.list_buckets()

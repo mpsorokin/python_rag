@@ -11,68 +11,91 @@ x-healthcheck: &healthcheck
 x-app: &app
   build: .
   image: knowledgehub-ai:dev
-  environment:
-    # Keys without a value come from the shell or the env file.
-    # Unset ones keep the defaults of app/core/config.py.
-    ENVIRONMENT:
-    REQUEST_RLS: "true"
-    LOG_LEVEL:
-    GIT_COMMIT:
-    JWT_SECRET: ${JWT_SECRET:?}
-    FORWARDED_ALLOW_IPS:
-    METRICS_TOKEN:
-    RATE_LIMIT__IP:
-    RATE_LIMIT__AUTH_IP:
-    RATE_LIMIT__LOGIN_EMAIL:
-    RATE_LIMIT__USER:
-    RATE_LIMIT__SEARCH_USER:
-    RATE_LIMIT__ASK_USER:
-    RATE_LIMIT__ASK_WORKSPACE:
-    MAX_CONCURRENT_ASKS:
-    MAX_DOCUMENTS:
-    MAX_STORAGE_MB:
-    DAILY_BUDGET_USD:
-    MONTHLY_BUDGET_USD:
-    LLM_BUDGET_MODEL:
-    MINIMAX_RPM:
-    POSTGRES_HOST: postgres
-    POSTGRES_USER: ${POSTGRES_USER:?}
-    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
-    POSTGRES_DB: ${POSTGRES_DB:?}
-    REDIS_HOST: redis
-    REDIS_PASSWORD: ${REDIS_PASSWORD:?}
-    REDIS_BROKER_DB:
-    REDIS_CACHE_DB:
-    S3_ENDPOINT_URL: http://s3:8333
-    S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
-    S3_SECRET_KEY: ${S3_SECRET_KEY:?}
-    S3_BUCKET: ${S3_BUCKET:?}
-    EMBEDDING_PROVIDER:
-    OPENAI_API_KEY:
-    VOYAGE_API_KEY:
-    EMBEDDING_CONCURRENCY:
-    EMBEDDING_BATCH_TOKENS:
-    EMBEDDING_TIMEOUT_SECONDS:
-    MINIMAX_API_KEY:
-    MINIMAX_ANTHROPIC_BASE_URL:
-    MINIMAX_OPENAI_BASE_URL:
-    OPENAI_BASE_URL:
-    LLM_ANSWER_MODEL:
-    LLM_COMPLEX_MODEL:
-    LLM_ANSWER_EFFORT:
-    LLM_FALLBACK_MODELS:
-    LLM_TIMEOUT_SECONDS:
-    LLM_UTILITY_MODEL:
-    LLM_UTILITY_EFFORT:
-    REWRITE_TIMEOUT_SECONDS:
-    RERANK_TIMEOUT_SECONDS:
-    TOKEN_BUDGET__SYSTEM:
-    CHAT_HISTORY_MESSAGES:
-    TOKEN_BUDGET__HISTORY:
-    TOKEN_BUDGET__DOCUMENTS:
-    TOKEN_BUDGET__QUESTION:
-    TOKEN_BUDGET__ANSWER:
-    TOKEN_BUDGET__REASONING:
+
+# Every process gets only the settings it uses, see the classes in app/core/config.py.
+# Keys without a value come from the shell or the env file. Unset ones keep their defaults.
+x-common: &common
+  ENVIRONMENT:
+  LOG_LEVEL:
+  GIT_COMMIT:
+
+x-broker: &broker
+  REDIS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+  REDIS_BROKER_DB:
+  REDIS_CACHE_DB:
+
+x-stores: &stores
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: ${POSTGRES_DB:?}
+  S3_ENDPOINT_URL: http://s3:8333
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+  S3_BUCKET: ${S3_BUCKET:?}
+
+x-worker-database: &worker-database
+  POSTGRES_USER: knowledgehub_worker
+  POSTGRES_PASSWORD: ${WORKER_DB_PASSWORD:-local-dev-only}
+
+x-indexing: &indexing
+  EMBEDDING_PROVIDER:
+  OPENAI_API_KEY:
+  OPENAI_BASE_URL:
+  VOYAGE_API_KEY:
+  EMBEDDING_CONCURRENCY:
+  EMBEDDING_BATCH_TOKENS:
+  EMBEDDING_TIMEOUT_SECONDS:
+  DAILY_BUDGET_USD:
+  MONTHLY_BUDGET_USD:
+
+x-generation: &generation
+  MINIMAX_API_KEY:
+  MINIMAX_ANTHROPIC_BASE_URL:
+  MINIMAX_OPENAI_BASE_URL:
+  MINIMAX_RPM:
+  LLM_ANSWER_MODEL:
+  LLM_COMPLEX_MODEL:
+  LLM_ANSWER_EFFORT:
+  LLM_FALLBACK_MODELS:
+  LLM_BUDGET_MODEL:
+  LLM_TIMEOUT_SECONDS:
+  LLM_UTILITY_MODEL:
+  LLM_UTILITY_EFFORT:
+  REWRITE_TIMEOUT_SECONDS:
+  RERANK_TIMEOUT_SECONDS:
+  TOKEN_BUDGET__SYSTEM:
+  TOKEN_BUDGET__HISTORY:
+  TOKEN_BUDGET__DOCUMENTS:
+  TOKEN_BUDGET__QUESTION:
+  TOKEN_BUDGET__ANSWER:
+  TOKEN_BUDGET__REASONING:
+
+x-api: &api
+  POSTGRES_USER: knowledgehub_api
+  POSTGRES_PASSWORD: ${API_DB_PASSWORD:-local-dev-only}
+  REQUEST_RLS: "true"
+  JWT_SECRET: ${JWT_SECRET:?}
+  REGISTRATION:
+  SMTP_HOST:
+  SMTP_PORT:
+  SMTP_SECURITY:
+  SMTP_USER:
+  SMTP_PASSWORD:
+  SMTP_FROM:
+  FORWARDED_ALLOW_IPS:
+  METRICS_TOKEN:
+  RATE_LIMIT__IP:
+  RATE_LIMIT__AUTH_IP:
+  RATE_LIMIT__LOGIN_EMAIL:
+  RATE_LIMIT__USER:
+  RATE_LIMIT__MAIL_USER:
+  RATE_LIMIT__SEARCH_USER:
+  RATE_LIMIT__ASK_USER:
+  RATE_LIMIT__ASK_WORKSPACE:
+  MAX_CONCURRENT_ASKS:
+  MAX_DOCUMENTS:
+  MAX_STORAGE_MB:
+  CHAT_HISTORY_MESSAGES:
 
 services:
   postgres:
@@ -120,7 +143,13 @@ services:
 
   init:
     <<: *app
-    command: ["sh", "-ec", "alembic upgrade head && python -m scripts.init_rls && python -m scripts.init_storage"]
+    environment:
+      <<: [*common, *stores]
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-local-dev-only}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-local-dev-only}
+    command: ["sh", "-ec", "alembic upgrade head && python -m scripts.init_roles && python -m scripts.init_storage"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -129,6 +158,8 @@ services:
 
   worker:
     <<: *app
+    environment:
+      <<: [*common, *broker, *stores, *worker-database, *indexing, *generation]
     command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-l", "INFO", "-c", "2"]
     depends_on: &app-dependencies
       redis:
@@ -138,17 +169,23 @@ services:
 
   ocr:
     <<: *app
+    environment:
+      <<: [*common, *broker, *stores, *worker-database, *indexing]
     command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-Q", "ocr", "-c", "1", "-l", "INFO"]
     depends_on: *app-dependencies
     mem_limit: 2g
 
   beat:
     <<: *app
-    command: ["celery", "-A", "app.workers.celery_app:app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat"]
+    environment:
+      <<: [*common, *broker]
+    command: ["celery", "-A", "app.workers.beat:app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat"]
     depends_on: *app-dependencies
 
   api:
     <<: *app
+    environment:
+      <<: [*common, *broker, *stores, *indexing, *generation, *api]
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on: [worker, ocr, beat]  # They wait for the data services and migrations.

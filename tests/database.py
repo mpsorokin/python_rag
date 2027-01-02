@@ -9,13 +9,13 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.config import RateLimits, Settings
+from app.core.config import ApiSettings, RateLimits
 
 # All tests share one address and one Redis, so the defaults would make them fail at random.
 UNLIMITED = RateLimits(**dict.fromkeys(RateLimits.model_fields, 1_000_000))
 
 
-async def _execute_ddl(settings: Settings, statement: str) -> None:
+async def _execute_ddl(settings: ApiSettings, statement: str) -> None:
     engine = create_async_engine(
         settings.database_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
     )
@@ -27,10 +27,10 @@ async def _execute_ddl(settings: Settings, statement: str) -> None:
 
 
 @contextmanager
-def temporary_database(*, template: str | None = None) -> Iterator[Settings]:
+def temporary_database(*, template: str | None = None) -> Iterator[ApiSettings]:
     # Only the locally generated identifier can reach DROP DATABASE.
     name = f"knowledgehub_test_{uuid4().hex}"
-    settings = Settings(
+    settings = ApiSettings(
         environment="test",
         postgres_db=name,
         jwt_secret=secrets.token_urlsafe(48),

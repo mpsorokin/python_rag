@@ -2,11 +2,12 @@ from http import HTTPStatus
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Body
+from fastapi import APIRouter, BackgroundTasks, Body, Request
 
 from app.api.docs import errors
 from app.api.pagination import Page, PageParams
 from app.db.session import Session
+from app.modules.audit.dependencies import audit_denials
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.workspaces import repository, service
 from app.modules.workspaces.dependencies import (
@@ -16,6 +17,7 @@ from app.modules.workspaces.dependencies import (
     ViewerContext,
 )
 from app.modules.workspaces.errors import AlreadyMemberError, LastOwnerError, WorkspaceNotFoundError
+from app.modules.workspaces.recipients import configured_recipients
 from app.modules.workspaces.schemas import (
     MemberCreate,
     MemberPatch,
@@ -33,13 +35,18 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 @router.post("", status_code=HTTPStatus.CREATED, summary="Создать пространство")
 async def create_workspace(
-    body: WorkspaceCreate, user: CurrentUser, session: Session, embeddings: Embeddings
+    body: WorkspaceCreate,
+    user: CurrentUser,
+    request: Request,
+    session: Session,
+    embeddings: Embeddings,
 ) -> WorkspaceResponse:
     """Создаёт пространство. Текущий пользователь становится владельцем.
 
     Пример — `{"name":"Справочник"}`
     """
-    return await service.create_workspace(session, user.id, body, embeddings.model_name)
+    recipients = configured_recipients(request.app.state.settings)
+    return await service.create_workspace(session, user.id, body, embeddings.model_name, recipients)
 
 
 @router.get("", summary="Мои пространства")
@@ -68,33 +75,42 @@ async def get_workspace(ctx: ViewerContext, session: Session) -> WorkspaceRespon
 @router.patch(
     "/{workspace_id}",
     summary="Изменить название или настройки",
+    dependencies=[audit_denials("workspace.update")],
     responses=errors(403, WorkspaceNotFoundError),
 )
 async def update_workspace(
-    body: Annotated[WorkspacePatch, Body(min_length=1)], ctx: OwnerWriteContext, session: Session
+    body: Annotated[WorkspacePatch, Body(min_length=1)],
+    ctx: OwnerWriteContext,
+    user: CurrentUser,
+    session: Session,
 ) -> WorkspaceResponse:
     """Владелец меняет только переданные поля. Настройки разбиения применятся при следующей
-    индексации.
+    индексации. `data_recipients` заменяет список компаний, которым можно отправлять текст.
 
     Пример — `{"settings":{"search_mode":"hybrid"}}`
     """
-    return await service.update_workspace(session, ctx, body)
+    return await service.update_workspace(session, user.id, ctx, body)
 
 
 @router.delete(
     "/{workspace_id}",
     status_code=HTTPStatus.NO_CONTENT,
     summary="Удалить пространство",
+    dependencies=[audit_denials("workspace.delete")],
     responses=errors(403, WorkspaceNotFoundError),
 )
 async def delete_workspace(
-    ctx: OwnerWriteContext, session: Session, storage: Storage, background: BackgroundTasks
+    ctx: OwnerWriteContext,
+    user: CurrentUser,
+    session: Session,
+    storage: Storage,
+    background: BackgroundTasks,
 ) -> None:
     """Владелец удаляет пространство со всеми документами и чатами. Файлы очищаются в фоне.
 
     Пример — `DELETE /api/v1/workspaces/{workspace_id}`
     """
-    await service.delete_workspace(session, ctx)
+    await service.delete_workspace(session, user.id, ctx)
     background.add_task(discard_files, storage, f"{ctx.workspace_id}/")
 
 
@@ -117,42 +133,48 @@ async def list_members(
     "/{workspace_id}/members",
     status_code=HTTPStatus.CREATED,
     summary="Добавить участника",
+    dependencies=[audit_denials("member.add")],
     responses=errors(403, WorkspaceNotFoundError, AlreadyMemberError),
 )
 async def add_member(
-    body: MemberCreate, ctx: AdminWriteContext, session: Session
+    body: MemberCreate, ctx: AdminWriteContext, user: CurrentUser, session: Session
 ) -> MemberResponse:
-    """Добавляет зарегистрированного пользователя по email. Только владелец может выдать роль owner.
+    """Добавляет пользователя с подтверждённым email. Остальным отправьте приглашение. Только
+    владелец может выдать роль owner.
 
     Пример — `{"email":"reader@example.com","role":"viewer"}`
     """
-    return await service.add_member(session, ctx, body)
+    return await service.add_member(session, user.id, ctx, body)
 
 
 @router.patch(
     "/{workspace_id}/members/{user_id}",
     summary="Изменить роль",
+    dependencies=[audit_denials("member.role")],
     responses=errors(403, WorkspaceNotFoundError, LastOwnerError),
 )
 async def change_role(
-    user_id: UUID, body: MemberPatch, ctx: AdminWriteContext, session: Session
+    user_id: UUID, body: MemberPatch, ctx: AdminWriteContext, user: CurrentUser, session: Session
 ) -> MemberResponse:
     """Меняет роль участника. В пространстве должен остаться хотя бы один владелец.
 
     Пример — `{"role":"member"}`
     """
-    return await service.change_member(session, ctx, user_id, body.role)
+    return await service.change_member(session, user.id, ctx, user_id, body.role)
 
 
 @router.delete(
     "/{workspace_id}/members/{user_id}",
     status_code=HTTPStatus.NO_CONTENT,
     summary="Удалить участника",
+    dependencies=[audit_denials("member.remove")],
     responses=errors(403, WorkspaceNotFoundError, LastOwnerError),
 )
-async def remove_member(user_id: UUID, ctx: AdminWriteContext, session: Session) -> None:
+async def remove_member(
+    user_id: UUID, ctx: AdminWriteContext, user: CurrentUser, session: Session
+) -> None:
     """Отзывает доступ к пространству. Удалить последнего владельца нельзя.
 
     Пример — `DELETE /api/v1/workspaces/{workspace_id}/members/{user_id}`
     """
-    await service.change_member(session, ctx, user_id, None)
+    await service.change_member(session, user.id, ctx, user_id, None)

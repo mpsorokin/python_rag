@@ -24,6 +24,7 @@ from app.providers.llm.base import (
 )
 from app.providers.llm.errors import LLMUnavailableError
 from app.providers.llm.fallback import FallbackLLMProvider
+from app.providers.recipients import LOCAL
 from app.rag.generation import LLMService
 from app.rag.reranking import LLMReranker
 from app.rag.rewriting import LLMQueryRewriter
@@ -36,6 +37,7 @@ class StubLLM(LLMProvider):
     """Return a fixed reply and remember the prompt and the state of the request session."""
 
     name = "stub"
+    vendor = LOCAL
 
     def __init__(
         self,

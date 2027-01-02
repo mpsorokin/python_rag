@@ -4,7 +4,7 @@ import jwt
 import pytest
 from httpx import AsyncClient
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from tests.integration.helpers import create_workspace, invite, sign_up
 
 pytestmark = pytest.mark.integration
@@ -52,7 +52,7 @@ async def test_read_only_workspace_access(client: AsyncClient, role: str) -> Non
 
 
 async def test_unsigned_forged_and_expired_jwt_rejected(
-    client: AsyncClient, db_settings: Settings
+    client: AsyncClient, db_settings: ApiSettings
 ) -> None:
     user = await sign_up(client)
     key = db_settings.jwt_secret.get_secret_value()

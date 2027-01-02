@@ -19,10 +19,12 @@ from app.providers.llm.base import (
 from app.providers.llm.errors import (
     LLMAccountError,
     LLMError,
+    LLMRecipientError,
     LLMThrottledError,
     LLMTimeoutError,
     LLMUnavailableError,
 )
+from app.providers.recipients import LOCAL, allows
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +56,10 @@ class _CircuitBreaker:
 
 
 class FallbackLLMProvider(LLMProvider):
-    """Try models in order. A rejected request is not retried, as it would fail everywhere."""
+    """Try models in order. A rejected request is not retried, as it would fail everywhere.
+
+    Models of a company that may not receive the prompt are never called.
+    """
 
     def __init__(
         self,
@@ -70,6 +75,7 @@ class FallbackLLMProvider(LLMProvider):
         ]
         # Calls without a result are attributed to the first model.
         self.name = providers[0].name if providers else "none"
+        self.vendor = providers[0].vendor if providers else LOCAL
         self._timeout = timeout
         self._attempts = attempts
 
@@ -77,7 +83,7 @@ class FallbackLLMProvider(LLMProvider):
         return max((item.cost(usage) for item, _ in self._candidates), default=Decimal(0))
 
     async def generate(self, messages: Sequence[Message], options: GenerationOptions) -> LLMResult:
-        return await self._run(lambda provider: provider.generate(messages, options))
+        return await self._run(lambda provider: provider.generate(messages, options), options)
 
     async def stream(
         self, messages: Sequence[Message], options: GenerationOptions
@@ -89,17 +95,30 @@ class FallbackLLMProvider(LLMProvider):
             return await anext(events), events
 
         # Once text has reached the caller, switching models would mix two answers.
-        first, events = await self._run(start)
+        first, events = await self._run(start, options)
         async with aclosing(events):
             yield first
             async for event in events:
                 yield event
 
-    async def _run[T](self, call: Callable[[LLMProvider], Awaitable[T]]) -> T:
+    def permitted(self, recipients: frozenset[str] | None) -> bool:
+        # Without any key the call fails later with a more useful error.
+        return not self._candidates or any(
+            allows(recipients, item.vendor) for item, _ in self._candidates
+        )
+
+    async def _run[T](
+        self, call: Callable[[LLMProvider], Awaitable[T]], options: GenerationOptions
+    ) -> T:
         # Raised as is when no model has an API key.
         error: LLMError = LLMAccountError()
         failed: list[str] = []
-        for provider, breaker in self._candidates:
+        candidates = [
+            item for item in self._candidates if allows(options.recipients, item[0].vendor)
+        ]
+        if not self.permitted(options.recipients):
+            raise LLMRecipientError
+        for provider, breaker in candidates:
             if breaker.is_open:
                 error = LLMUnavailableError()
                 failed.append(provider.name)

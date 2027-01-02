@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, SecretStr, Valid
 
 from app.core.config import Settings
 from app.providers.embeddings.base import EmbeddingBatch, EmbeddingError, EmbeddingProvider
+from app.providers.recipients import LOCAL, Recipient
 
 type InputType = Literal["document", "query"]
 
@@ -74,6 +75,7 @@ class _HTTPProvider(EmbeddingProvider):
 class OpenAIEmbeddingProvider(_HTTPProvider):
     url = "https://api.openai.com/v1/embeddings"
     model_name = "text-embedding-3-small"
+    vendor = Recipient.OPENAI
     max_batch = 2048
     max_input_tokens = 8192
     usd_per_million = Decimal("0.02")
@@ -85,6 +87,7 @@ class OpenAIEmbeddingProvider(_HTTPProvider):
 class VoyageEmbeddingProvider(_HTTPProvider):
     url = "https://api.voyageai.com/v1/embeddings"
     model_name = "voyage-4"
+    vendor = Recipient.VOYAGE
     max_batch = 1000
     max_input_tokens = 32_000
     usd_per_million = Decimal("0.06")
@@ -97,6 +100,7 @@ class FakeEmbeddingProvider(EmbeddingProvider):
     """Identical strings match. These vectors carry no semantic information."""
 
     model_name = "fake-shake256"
+    vendor = LOCAL
     max_batch = 128
     max_input_tokens = 8192
     usd_per_million = Decimal(0)

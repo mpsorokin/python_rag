@@ -6,16 +6,18 @@ from alembic import context
 from sqlalchemy import Connection, pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.config import get_settings
+from app.core.config import get_init_settings
 from app.db.base import Base
+from app.modules.audit import models as audit_models  # noqa: F401
 from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.conversations import models as conversation_models  # noqa: F401
 from app.modules.documents import models as document_models  # noqa: F401
 from app.modules.evaluations import models as evaluation_models  # noqa: F401
+from app.modules.invitations import models as invitation_models  # noqa: F401
 from app.modules.usage import models as usage_models  # noqa: F401
 from app.modules.workspaces import models as workspace_models  # noqa: F401
 
-url = context.config.attributes.get("database_url") or get_settings().database_url
+url = context.config.attributes.get("database_url") or get_init_settings().database_url
 
 
 def migrate(connection: Connection | None = None) -> None:

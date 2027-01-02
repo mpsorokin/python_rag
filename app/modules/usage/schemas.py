@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
@@ -30,6 +30,12 @@ class DateRange(BaseModel):
     @property
     def start(self) -> date:
         return self.date_from or self.end - timedelta(days=29)
+
+    @property
+    def bounds(self) -> tuple[datetime, datetime]:
+        """The first moment of the period and the first one after it."""
+        since = datetime.combine(self.start, time(), UTC)
+        return since, since + timedelta(days=(self.end - self.start).days + 1)
 
 
 DateParams = Annotated[DateRange, Query()]

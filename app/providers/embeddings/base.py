@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from app.core.exceptions import AppError
+from app.providers.recipients import NOT_ALLOWED, NOT_ALLOWED_MESSAGE
 
 
 class EmbeddingError(AppError):
@@ -30,10 +31,21 @@ class EmbeddingBatch:
     input_tokens: int | None
 
 
+class EmbeddingRecipientError(EmbeddingError):
+    """Only the owner of the workspace can help. Retrying does not."""
+
+    status_code = 409
+    code = NOT_ALLOWED
+
+    def __init__(self) -> None:
+        super().__init__(NOT_ALLOWED_MESSAGE)
+
+
 class EmbeddingProvider(Protocol):
     """One provider request. The service handles scheduling, retries and metering."""
 
     model_name: str
+    vendor: str
     dimensions: int = 1024
     max_batch: int
     max_input_tokens: int

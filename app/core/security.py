@@ -29,11 +29,11 @@ async def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def new_refresh_token() -> str:
+def new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def refresh_digest(token: str) -> str:
+def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 

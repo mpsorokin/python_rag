@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.main import create_app
 from app.workers.broker import create_celery
 from tests.e2e.test_chat import events
@@ -24,7 +24,7 @@ QUESTION = {"question": "When do access tokens expire?"}
 
 
 async def test_worker_to_live_stream(
-    isolated_db: Settings, monkeypatch: pytest.MonkeyPatch
+    isolated_db: ApiSettings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.workers import celery_app
 

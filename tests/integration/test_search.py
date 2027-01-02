@@ -312,6 +312,7 @@ async def test_billing_uses_api_usage_and_cache(
     )
     async with AsyncClient(transport=httpx.MockTransport(respond)) as http:
         embeddings = create_embeddings(settings, http, app.state.session_factory)
+        app.state.settings = settings
         app.state.embeddings = embeddings
         app.state.ingestion = IngestionService(
             app.state.session_factory, app.state.storage, embeddings

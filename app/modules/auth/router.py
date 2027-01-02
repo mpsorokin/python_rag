@@ -14,6 +14,7 @@ from app.modules.auth.schemas import (
     TokenPair,
     UserResponse,
 )
+from app.modules.invitations.service import InvalidInvitationError
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -23,14 +24,22 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     status_code=HTTPStatus.CREATED,
     summary="Регистрация",
     dependencies=[AuthLimit],
-    responses=errors(service.EmailInUseError),
+    responses=errors(
+        service.InvitationRequiredError, service.EmailInUseError, InvalidInvitationError
+    ),
 )
-async def register(body: Registration, session: Session) -> UserResponse:
+async def register(body: Registration, request: Request, session: Session) -> UserResponse:
     """Создаёт учётную запись с уникальным email. Пароль от 8 до 256 символов.
+
+    Токен `invitation` подтверждает адрес и сразу даёт роль, если приглашение из пространства.
+    Он же возвращает владельцу адреса неподтверждённую учётную запись: меняет её пароль и
+    завершает прежние сессии.
 
     Пример — `{"email":"reader@example.com","password":"example-pass"}`
     """
-    return UserResponse.model_validate(await service.register(session, body))
+    return UserResponse.model_validate(
+        await service.register(session, body, request.app.state.settings)
+    )
 
 
 @router.post(

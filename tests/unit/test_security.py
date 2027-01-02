@@ -3,12 +3,12 @@ from uuid import uuid4
 import jwt
 import pytest
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.core.security import AccessClaims, create_access_token, decode_access_token
 from app.main import create_app
 
 
-def test_access_token_lifetime_and_unique_id(fake_settings: Settings) -> None:
+def test_access_token_lifetime_and_unique_id(fake_settings: ApiSettings) -> None:
     secret = fake_settings.jwt_secret
     user_id, family_id = uuid4(), uuid4()
     first, second = (create_access_token(user_id, family_id, secret) for _ in range(2))
@@ -22,7 +22,7 @@ def test_access_token_lifetime_and_unique_id(fake_settings: Settings) -> None:
 
 
 @pytest.mark.parametrize("claim", ["sub", "exp", "jti", "iat", "sid"])
-def test_required_claims(fake_settings: Settings, claim: str) -> None:
+def test_required_claims(fake_settings: ApiSettings, claim: str) -> None:
     secret = fake_settings.jwt_secret
     token = create_access_token(uuid4(), uuid4(), secret)
     payload = jwt.decode(token, secret.get_secret_value(), algorithms=["HS256"])
@@ -31,7 +31,7 @@ def test_required_claims(fake_settings: Settings, claim: str) -> None:
     assert decode_access_token(invalid, secret) is None
 
 
-def test_openapi_declares_bearer_auth_and_pagination(fake_settings: Settings) -> None:
+def test_openapi_declares_bearer_auth_and_pagination(fake_settings: ApiSettings) -> None:
     paths = create_app(fake_settings).openapi()["paths"]
     assert "security" not in paths["/api/v1/auth/login"]["post"]
     assert paths["/api/v1/auth/me"]["get"]["security"] == [{"HTTPBearer": []}]

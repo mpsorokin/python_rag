@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.modules.usage.models import LLMUsage
 from app.providers.llm.base import GenerationOptions, LLMProvider, Message, StreamEvent, TextDelta
 from app.providers.llm.errors import LLMUnavailableError
+from app.providers.recipients import LOCAL
 from tests.integration.helpers import create_workspace, sign_up, upload
 from tests.integration.test_ask import StubLLM, install
 
@@ -82,6 +83,7 @@ async def test_stream_and_cached_answer(client: AsyncClient) -> None:
 
 class BrokenStream(LLMProvider):
     name = "broken"
+    vendor = LOCAL
 
     async def stream(
         self, messages: Sequence[Message], options: GenerationOptions

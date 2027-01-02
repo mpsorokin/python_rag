@@ -14,6 +14,8 @@ from app.providers.llm.base import (
     TextDelta,
     TokenUsage,
 )
+from app.providers.mail import Mailer
+from app.providers.recipients import LOCAL
 
 PASSWORD = "example-test-password"
 
@@ -30,8 +32,23 @@ class Account:
         return {"Authorization": f"Bearer {self.access}"}
 
 
+class Outbox(Mailer):
+    """Keep the last token per address instead of sending letters."""
+
+    def __init__(self) -> None:
+        self.tokens: dict[str, str] = {}
+
+    async def send(self, to: str, subject: str, text: str) -> None:
+        self.tokens[to] = text.split("\n\n")[1]
+
+
+OUTBOX = Outbox()
+
+
 class SpyLLM(LLMProvider):
     """Remember everything sent to the model. Every call costs the same."""
+
+    vendor = LOCAL
 
     def __init__(
         self,
@@ -73,6 +90,17 @@ async def sign_up(client: AsyncClient, email: str = "owner@example.com") -> Acco
     )
 
 
+async def verify(client: AsyncClient, account: Account) -> None:
+    sent = await client.post("/auth/verification", headers=account.headers)
+    assert sent.status_code == 202, sent.text
+    accepted = await client.post(
+        "/auth/invitations/accept",
+        headers=account.headers,
+        json={"token": OUTBOX.tokens[account.email]},
+    )
+    assert accepted.status_code == 204, accepted.text
+
+
 async def create_workspace(client: AsyncClient, owner: Account, name: str = "Docs") -> str:
     response = await client.post("/workspaces", headers=owner.headers, json={"name": name})
     assert response.status_code == 201, response.text
@@ -82,11 +110,17 @@ async def create_workspace(client: AsyncClient, owner: Account, name: str = "Doc
 async def invite(
     client: AsyncClient, path: str, owner: Account, member: Account, role: str
 ) -> None:
+    await verify(client, member)
     response = await client.post(
         f"{path}/members", headers=owner.headers, json={"email": member.email, "role": role}
     )
     assert response.status_code == 201, response.text
-    assert response.json() == {"user_id": member.id, "role": role, "email": member.email}
+    assert response.json() == {
+        "user_id": member.id,
+        "role": role,
+        "email": member.email,
+        "email_verified": True,
+    }
 
 
 async def upload(client: AsyncClient, path: str, content: str, name: str = "doc.txt") -> str:

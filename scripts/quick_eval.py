@@ -35,6 +35,7 @@ from app.modules.workspaces.dependencies import WorkspaceContext
 from app.modules.workspaces.models import Role, Workspace
 from app.modules.workspaces.schemas import WorkspaceSettings
 from app.providers.llm.factory import create_utility_llm
+from app.providers.recipients import Recipient
 from app.providers.storage.base import FileStorage
 from app.rag.embeddings import create_embeddings
 from app.rag.evaluation import (
@@ -142,6 +143,8 @@ class Evaluation:
             name="quick-eval",
             settings=WorkspaceSettings().model_dump(mode="json"),
             embedding_model=embeddings.model_name,
+            # The corpus is fictional.
+            data_recipients=list(Recipient),
         )
         async with self._sessions.begin() as session:
             session.add(workspace)

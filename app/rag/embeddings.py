@@ -21,17 +21,20 @@ from app.core.exceptions import AppError
 from app.modules.usage.budget import Budget
 from app.modules.usage.models import LLMUsage
 from app.modules.usage.service import UsageRecorder, usage_recorder
+from app.modules.workspaces.recipients import recipient_policy
 from app.providers.cache import keys
 from app.providers.cache.base import Cache, read_through
 from app.providers.embeddings.base import (
     EmbeddingBatch,
     EmbeddingError,
     EmbeddingProvider,
+    EmbeddingRecipientError,
     ModelMismatchError,
     TransientEmbeddingError,
 )
 from app.providers.embeddings.cache import EmbeddingCache, MemoryEmbeddingCache
 from app.providers.embeddings.providers import InputType, create_provider
+from app.providers.recipients import RecipientPolicy, allows
 from app.rag.tokens import count_tokens
 
 _VECTOR = TypeAdapter(Annotated[list[FiniteFloat], Field(min_length=1024, max_length=1024)])
@@ -67,9 +70,11 @@ class EmbeddingService:
         timeout: float = 20,
         query_cache: Cache | None = None,
         budget: Budget | None = None,
+        policy: RecipientPolicy | None = None,
     ) -> None:
         self.provider = provider
         self._budget = budget
+        self._policy = policy
         self._cache = cache
         self._query_cache = query_cache
         self._record = record
@@ -160,6 +165,11 @@ class EmbeddingService:
     async def _fetch(
         self, workspace_id: UUID, batch: dict[str, str], kind: InputType
     ) -> dict[str, list[float]]:
+        # The only way to the provider, for documents and for queries.
+        if self._policy is not None and not allows(
+            await self._policy(workspace_id), self.provider.vendor
+        ):
+            raise EmbeddingRecipientError
         if self._budget is None:
             return await self._metered(workspace_id, batch, kind)
         # A token is never shorter than one UTF-8 byte.
@@ -235,6 +245,7 @@ def create_embeddings(
         timeout=settings.embedding_timeout_seconds,
         query_cache=query_cache,
         budget=Budget(sessions, settings),
+        policy=recipient_policy(sessions),
     )
 
 

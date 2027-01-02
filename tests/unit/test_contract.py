@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import ApiSettings
 from app.main import create_app
 
 # Section 9 and the additional member, chat and evaluation operations.
@@ -14,10 +14,15 @@ ROUTES = {
     "/auth/logout": "post",
     "/auth/refresh": "post",
     "/auth/me": "get",
+    "/auth/verification": "post",
+    "/auth/invitations/accept": "post",
     "/workspaces": "get post",
     "/workspaces/{workspace_id}": "get patch delete",
     "/workspaces/{workspace_id}/members": "get post",
     "/workspaces/{workspace_id}/members/{user_id}": "patch delete",
+    "/workspaces/{workspace_id}/invitations": "get post",
+    "/workspaces/{workspace_id}/invitations/{invitation_id}": "delete",
+    "/workspaces/{workspace_id}/audit": "get",
     "/workspaces/{workspace_id}/documents": "get post",
     "/workspaces/{workspace_id}/documents/import": "post",
     "/documents/{document_id}": "get delete",
@@ -44,7 +49,7 @@ ROUTES = {
 }
 
 
-async def test_public_contract(fake_settings: Settings) -> None:
+async def test_public_contract(fake_settings: ApiSettings) -> None:
     app = create_app(fake_settings)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         assert (await client.get("/docs")).status_code == 200
@@ -88,9 +93,9 @@ async def test_network_guard(
 @pytest.mark.parametrize(
     "key", ["jwt_secret", "postgres_password", "redis_password", "s3_access_key", "s3_secret_key"]
 )
-def test_production_rejects_development_credentials(fake_settings: Settings, key: str) -> None:
+def test_production_rejects_development_credentials(fake_settings: ApiSettings, key: str) -> None:
     values = fake_settings.model_dump()
     values.update(environment="production", openai_api_key="test-key", embedding_provider="openai")
     values[key] = "local-dev-only-replace-this-key-before-deploying"
     with pytest.raises(ValidationError, match=key.upper()):
-        Settings.model_validate(values)
+        ApiSettings.model_validate(values)

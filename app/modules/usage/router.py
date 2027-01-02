@@ -1,7 +1,7 @@
 """Spending and activity of a workspace. Private chats appear only as counts."""
 
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -12,7 +12,6 @@ from sqlalchemy.orm import InstrumentedAttribute
 from app.api.docs import errors
 from app.core.config import Settings
 from app.db.session import Session
-from app.modules.conversations.models import ChatMessage, Feedback
 from app.modules.documents.repository import stored_files
 from app.modules.usage.budget import load_budget
 from app.modules.usage.models import LLMUsage
@@ -46,9 +45,8 @@ def _within(
     workspace_id: UUID,
     period: DateRange,
 ) -> tuple[ColumnElement[bool], ...]:
-    start = datetime(period.start.year, period.start.month, period.start.day, tzinfo=UTC)
-    days = (period.end - period.start).days + 1
-    return workspace == workspace_id, created >= start, created < start + timedelta(days=days)
+    since, until = period.bounds
+    return workspace == workspace_id, created >= since, created < until
 
 
 @router.get(
@@ -131,25 +129,14 @@ async def analytics(
         .group_by(day, LLMUsage.model, LLMUsage.operation)
         .order_by(day, LLMUsage.model, LLMUsage.operation)
     )
-    replies = _within(ChatMessage.workspace_id, ChatMessage.created_at, ctx.workspace_id, period)
-    chat_day = _day(ChatMessage.created_at)
+    # Row policies hide the chats of other members. These functions only return counts.
+    span = (ctx.workspace_id, *period.bounds)
     statuses: dict[date, dict[str, int]] = defaultdict(dict)
-    for when, status, count in await session.execute(
-        select(chat_day, ChatMessage.status, func.count())
-        .where(*replies, ChatMessage.role == "assistant")
-        .group_by(chat_day, ChatMessage.status)
-        .order_by(chat_day, ChatMessage.status)
-    ):
+    replies = func.chat_replies(*span).table_valued("day", "status", "replies")
+    for when, status, count in await session.execute(select(replies)):
         statuses[when][status] = count
     votes = (
-        await session.execute(
-            select(
-                func.count().filter(Feedback.rating == 1),
-                func.count().filter(Feedback.rating == -1),
-            )
-            .join(ChatMessage, ChatMessage.id == Feedback.message_id)
-            .where(*replies)
-        )
+        await session.execute(select(func.chat_votes(*span).table_valued("positive", "negative")))
     ).one()
     documents, size = await stored_files(session, ctx)
     return AnalyticsResponse(

@@ -21,12 +21,13 @@ async def test_auth_lifecycle(client: AsyncClient, connection: AsyncConnection) 
     assert me.json() == {
         "id": user.id,
         "email": "alice@example.com",
+        "email_verified": False,
         "created_at": me.json()["created_at"],
     }
     password_hash = await connection.scalar(select(User.password_hash))
     assert password_hash and password_hash.startswith("$argon2id$")
     assert await security.verify_password(password_hash, PASSWORD)
-    assert await connection.scalar(select(RefreshToken.token_hash)) == security.refresh_digest(
+    assert await connection.scalar(select(RefreshToken.token_hash)) == security.token_digest(
         user.refresh
     )
     duplicate = await client.post(
@@ -80,7 +81,7 @@ async def test_refresh_rotates_without_extending_family_lifetime(
     assert rows[0].family_id == rows[1].family_id
     assert rows[0].expires_at == rows[1].expires_at
     active = [row.token_hash for row in rows if row.revoked_at is None]
-    assert active == [security.refresh_digest(pair["refresh_token"])]
+    assert active == [security.token_digest(pair["refresh_token"])]
 
 
 async def test_refresh_replay_revokes_only_that_family(client: AsyncClient) -> None:

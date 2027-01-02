@@ -12,6 +12,7 @@ from app.api.pagination import Page, PageParams, paginate
 from app.api.streaming import EventStream
 from app.core.exceptions import AppError
 from app.db.session import Session
+from app.modules.audit.service import record
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.conversations.models import Conversation, Feedback
 from app.modules.conversations.repository import (
@@ -115,6 +116,13 @@ async def delete_conversation(chat: OwnedChat, session: Session) -> None:
 
     Пример — `DELETE /api/v1/conversations/{conversation_id}`
     """
+    await record(
+        session,
+        "conversation.delete",
+        actor_id=chat.conversation.user_id,
+        workspace_id=chat.conversation.workspace_id,
+        object_id=chat.conversation.id,
+    )
     await session.delete(chat.conversation)
     await session.commit()
 

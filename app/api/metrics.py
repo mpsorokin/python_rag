@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.docs import errors
 from app.core.metrics import INGESTION_JOBS, INGESTION_OLDEST_SECONDS
-from app.modules.documents.models import FINAL_STATUSES, IngestionJob, JobStatus
+from app.modules.documents.models import FINAL_STATUSES, JobStatus
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Infrastructure"])
@@ -50,9 +50,8 @@ async def _observe_jobs(request: Request) -> None:
     async with request.app.state.session_factory() as session:
         rows = (
             await session.execute(
-                select(IngestionJob.status, func.count(), func.min(IngestionJob.created_at))
-                .where(IngestionJob.status.not_in(FINAL_STATUSES))
-                .group_by(IngestionJob.status)
+                # The API may not read jobs without a user, only this summary.
+                select(func.ingestion_backlog().table_valued("status", "jobs", "oldest"))
             )
         ).all()
     counts = {status: count for status, count, _ in rows}

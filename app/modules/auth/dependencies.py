@@ -23,7 +23,7 @@ JwtSecret = Annotated[SecretStr, Depends(get_jwt_secret)]
 _bearer = HTTPBearer(auto_error=False, bearerFormat="JWT")
 
 
-async def current_user(
+async def session_user(
     request: Request,
     session: Session,
     secret: JwtSecret,
@@ -36,19 +36,29 @@ async def current_user(
             if user is not None:
                 state = request.app.state
                 await state.limiter.check(Rule("user", user.id, state.settings.rate_limit.user))
-                if state.settings.request_rls:
-                    workspace = request.path_params.get("workspace_id")
-                    try:
-                        scope = str(UUID(str(workspace))) if workspace else ""
-                    except ValueError:
-                        raise HTTPException(422, detail="Invalid workspace ID") from None
-                    await rls.authenticate(session, user.id, scope)
                 return user
     raise HTTPException(
         HTTPStatus.UNAUTHORIZED,
         detail="A valid access token is required",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+# Keeps the login role of the API, which sees accounts and invitations but no workspace data.
+SessionUser = Annotated[User, Depends(session_user)]
+
+
+async def current_user(request: Request, session: Session, user: SessionUser) -> User:
+    workspace = request.path_params.get("workspace_id")
+    try:
+        scope = str(UUID(str(workspace))) if workspace else ""
+    except ValueError:
+        raise HTTPException(422, detail="Invalid workspace ID") from None
+    if request.app.state.settings.request_rls:
+        await rls.authenticate(session, user.id, scope)
+    else:
+        await rls.set_scope(session, user.id, scope)
+    return user
 
 
 CurrentUser = Annotated[User, Depends(current_user)]

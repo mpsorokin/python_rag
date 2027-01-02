@@ -38,6 +38,7 @@ from app.providers.llm.errors import (
 )
 from app.providers.llm.factory import create_llm, create_provider, create_utility_llm, load_models
 from app.providers.llm.fallback import FallbackLLMProvider
+from app.providers.recipients import LOCAL
 from app.rag.generation import LLMService
 from benchmarks.llm_models import selected_models
 
@@ -205,6 +206,8 @@ async def test_errors_inside_a_stream() -> None:
 
 class ScriptedProvider(LLMProvider):
     """Raise or answer according to the script. The last step repeats."""
+
+    vendor: str = LOCAL
 
     def __init__(self, name: str, *script: LLMError | str) -> None:
         self.name = name

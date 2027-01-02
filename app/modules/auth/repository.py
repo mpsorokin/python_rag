@@ -22,12 +22,23 @@ async def user_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(User.email == email))
 
 
+async def lock_user(session: AsyncSession, email: str) -> User | None:
+    # Writers of memberships only need the key of this row and must not wait.
+    return await session.scalar(
+        select(User)
+        .where(User.email == email)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def user_for_session(session: AsyncSession, claims: AccessClaims) -> User | None:
     return await session.scalar(
         select(User)
         .join(RefreshToken)
         .where(
             User.id == claims.user_id,
+            User.blocked_at.is_(None),
             RefreshToken.family_id == claims.family_id,
             RefreshToken.revoked_at.is_(None),
             RefreshToken.expires_at > datetime.now(UTC),
@@ -41,7 +52,7 @@ async def lock_session(session: AsyncSession, digest: str) -> RefreshToken | Non
     user_id = await session.scalar(
         select(User.id)
         .join(RefreshToken)
-        .where(RefreshToken.token_hash == digest)
+        .where(RefreshToken.token_hash == digest, User.blocked_at.is_(None))
         .with_for_update(of=User)
     )
     if user_id is None:
@@ -55,3 +66,11 @@ async def revoke_family(session: AsyncSession, family_id: UUID) -> None:
         .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
         .values(revoked_at=datetime.now(UTC))
     )
+
+
+async def revoke_sessions(session: AsyncSession, user_id: UUID | None = None) -> None:
+    """End every session of one user, or of all users."""
+    statement = update(RefreshToken).where(RefreshToken.revoked_at.is_(None))
+    if user_id is not None:
+        statement = statement.where(RefreshToken.user_id == user_id)
+    await session.execute(statement.values(revoked_at=datetime.now(UTC)))
