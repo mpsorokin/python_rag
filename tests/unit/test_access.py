@@ -27,6 +27,7 @@ MESSAGES = [Message("user", "private")]
 def test_every_model_belongs_to_a_known_company() -> None:
     vendors = {name: model.vendor for name, model in load_models().items()}
     assert vendors.pop("fake") == LOCAL
+    assert vendors.pop("Qwen3-4B-Instruct-2507-Q4_K_M") == LOCAL
     assert set(vendors.values()) <= set(Recipient)
     assert allows(frozenset(), LOCAL) and allows(None, "openai")
     assert not allows(frozenset({"minimax"}), "openai")
@@ -53,6 +54,20 @@ async def test_provider_without_permission_gets_nothing() -> None:
     assert not spy.sent
     # A wrapper must not hide the company behind it.
     assert ThrottledLLMProvider(spy, MagicMock(), background=False, max_wait=1).vendor == "openai"
+
+
+def test_local_models_need_no_external_recipients(fake_settings: ApiSettings) -> None:
+    name = "Qwen3-4B-Instruct-2507-Q4_K_M"
+    settings = fake_settings.model_copy(
+        update={
+            "embedding_provider": "local",
+            "llm_answer_model": name,
+            "llm_utility_model": name,
+            "llm_complex_model": "",
+            "llm_budget_model": "",
+        }
+    )
+    assert configured_recipients(settings) == []
 
 
 def test_only_owners_grant_ownership() -> None:

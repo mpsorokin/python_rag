@@ -136,7 +136,7 @@ class InitSettings(StoreSettings):
 class Settings(BrokerSettings, StoreSettings):
     """Workers, and everything that the API shares with them."""
 
-    embedding_provider: Literal["openai", "voyage", "fake"] = "openai"
+    embedding_provider: Literal["openai", "voyage", "fake", "local"] = "openai"
     openai_api_key: SecretStr = SecretStr("")
     voyage_api_key: SecretStr = SecretStr("")
     embedding_concurrency: int = Field(default=4, ge=1, le=32)
@@ -175,6 +175,8 @@ class Settings(BrokerSettings, StoreSettings):
     @model_validator(mode="after")
     def check_embedding_provider(self) -> Self:
         if self.environment == "production":
+            if self.embedding_provider == "local":
+                raise ValueError("The Orbita embedding service is for local development only")
             if self.embedding_provider == "fake":
                 raise ValueError("The fake embedding provider is for testing only")
             key = (

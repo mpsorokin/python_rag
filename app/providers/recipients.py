@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from uuid import UUID
 
-# The provider runs inside this process, so the text goes nowhere.
+# In-process providers and the isolated development inference network stay local.
 LOCAL = "local"
 NOT_ALLOWED = "recipient_not_allowed"
 NOT_ALLOWED_MESSAGE = "The workspace does not allow sending its data to this provider"

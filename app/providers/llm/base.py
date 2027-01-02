@@ -101,7 +101,7 @@ class ModelCapabilities(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
-    endpoint: Literal["minimax-anthropic", "minimax-openai", "openai", "fake"]
+    endpoint: Literal["minimax-anthropic", "minimax-openai", "openai", "fake", "local"]
     supports_temperature: bool
     supports_effort: bool
     can_disable_thinking: bool

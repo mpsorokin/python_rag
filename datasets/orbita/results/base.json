@@ -1,0 +1,50 @@
+{
+  "documents": {
+    "metric": "documents",
+    "total": 150,
+    "by_format": {
+      "csv": 4,
+      "docx": 1,
+      "html": 29,
+      "markdown": 115,
+      "pdf": 1
+    }
+  },
+  "chunks": {
+    "metric": "chunks",
+    "total": 1344,
+    "by_format": {
+      "csv": 31,
+      "docx": 7,
+      "html": 245,
+      "markdown": 1058,
+      "pdf": 3
+    }
+  },
+  "tokens": {
+    "metric": "tokens",
+    "total": 65801,
+    "by_format": {
+      "csv": 2278,
+      "docx": 380,
+      "html": 10909,
+      "markdown": 51739,
+      "pdf": 495
+    }
+  },
+  "bytes": {
+    "metric": "bytes",
+    "total": 408650,
+    "by_format": {
+      "csv": 7270,
+      "docx": 37524,
+      "html": 55725,
+      "markdown": 220098,
+      "pdf": 88033
+    }
+  },
+  "versions": {
+    "1": 150
+  },
+  "index_version": 150
+}

@@ -51,14 +51,14 @@ def validate_providers(exp: Experiment, settings: Settings) -> None:
     provider = settings.embedding_provider
     key = settings.openai_api_key if provider == "openai" else settings.voyage_api_key
     keyword = exp.suite.startswith("keyword")
-    if not keyword and provider != "fake" and not key.get_secret_value().strip():
+    if not keyword and provider not in ("fake", "local") and not key.get_secret_value().strip():
         raise AppError(f"Missing API key for {provider} embeddings")
     for name in (settings.llm_answer_model, settings.llm_utility_model):
         model = load_models().get(name)
         if not model:
             raise AppError("Unknown evaluation model")
         key = settings.openai_api_key if model.endpoint == "openai" else settings.minimax_api_key
-        if model.endpoint != "fake" and not key.get_secret_value().strip():
+        if model.endpoint not in ("fake", "local") and not key.get_secret_value().strip():
             raise AppError(f"Missing API key for {name}")
         if (not keyword and (provider == "fake") != (model.endpoint == "fake")) or (
             exp.suite == "test" and provider == "fake"

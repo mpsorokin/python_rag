@@ -5,6 +5,8 @@ import tomllib
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from app.core.config import Settings
 from app.providers.limits import Throttle
 from app.providers.llm.adapters import AnthropicCompatibleProvider, OpenAICompatibleProvider
@@ -27,6 +29,15 @@ def create_provider(settings: Settings, name: str) -> LLMProvider | None:
     model = load_models().get(name)
     if model is None:
         raise ValueError(f"Unknown LLM model {name!r}. Describe it in models.toml")
+    if model.endpoint == "local":
+        if settings.environment == "production":
+            raise ValueError("The Orbita LLM service is for local development only")
+        return OpenAICompatibleProvider(
+            model,
+            SecretStr("local"),
+            "http://orbita-chat:8080/v1",
+            timeout=settings.llm_timeout_seconds,
+        )
     if model.endpoint == "fake":
         if settings.environment == "production":
             raise ValueError("The fake LLM provider is for testing only")

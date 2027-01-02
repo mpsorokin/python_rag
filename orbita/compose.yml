@@ -1,0 +1,94 @@
+# Use after docker-compose.yml and docker-compose.demo.yml in a separate Compose project.
+x-runtime: &runtime
+  image: knowledgehub-ai:orbita
+  volumes:
+    - ./app:/srv/app:ro
+  environment: &providers
+    ENVIRONMENT: development
+    EMBEDDING_PROVIDER: local
+    LLM_ANSWER_MODEL: Qwen3-4B-Instruct-2507-Q4_K_M
+    LLM_UTILITY_MODEL: Qwen3-4B-Instruct-2507-Q4_K_M
+    LLM_ANSWER_EFFORT: none
+    LLM_UTILITY_EFFORT: none
+    LLM_FALLBACK_MODELS: ""
+    LLM_COMPLEX_MODEL: ""
+    LLM_BUDGET_MODEL: ""
+    OPENAI_API_KEY: ""
+    VOYAGE_API_KEY: ""
+    MINIMAX_API_KEY: ""
+    TOKEN_BUDGET__HISTORY: "1200"
+    TOKEN_BUDGET__QUESTION: "600"
+    TOKEN_BUDGET__DOCUMENTS: "3400"
+    TOKEN_BUDGET__ANSWER: "450"
+    TOKEN_BUDGET__REASONING: "0"
+    EMBEDDING_BATCH_TOKENS: "3000"
+    EMBEDDING_CONCURRENCY: "1"
+    EMBEDDING_TIMEOUT_SECONDS: "60"
+x-model: &model
+  image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:de5c2dcda38090411bdb7d2ff4e2ec034353667b058a063df1484a4cbbe8001e
+  gpus: all
+  volumes:
+    - ./orbita/.local/models:/models:ro
+  networks: [inference]
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+    interval: 15s
+    start_period: 120s
+    start_interval: 3s
+    timeout: 5s
+    retries: 5
+services:
+  orbita-embed:
+    <<: *model
+    command: ["-m","/models/Qwen3-Embedding-0.6B-Q8_0.gguf","--alias","Qwen3-Embedding-0.6B-Q8_0","--embedding","--pooling","last","-ngl","99","-c","8192","-b","4096","-ub","4096","-np","1","--host","0.0.0.0","--port","8080"]
+  orbita-chat:
+    <<: *model
+    command: ["-m","/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf","--alias","Qwen3-4B-Instruct-2507-Q4_K_M","-ngl","99","-c","16384","-np","2","--host","0.0.0.0","--port","8080","--temp","0","--seed","42"]
+  init:
+    image: knowledgehub-ai:orbita
+  beat:
+    image: knowledgehub-ai:orbita
+  worker:
+    <<: *runtime
+    networks: [default,inference]
+  ocr:
+    <<: *runtime
+    networks: [default,inference]
+  api:
+    <<: *runtime
+    networks: [default,inference]
+    depends_on:
+      orbita-chat: {condition: service_healthy}
+      orbita-embed: {condition: service_healthy}
+    ports: !override ["127.0.0.1:18083:8000"]
+    environment:
+      <<: *providers
+      # Bulk ingestion and the paired benchmark run only against this loopback stack.
+      RATE_LIMIT__IP: "4000"
+      RATE_LIMIT__USER: "3500"
+      RATE_LIMIT__ASK_USER: "300"
+      RATE_LIMIT__ASK_WORKSPACE: "300"
+      RATE_LIMIT__SEARCH_USER: "2200"
+  flash:
+    extends:
+      file: docker-compose.yml
+      service: api
+    <<: *runtime
+    networks: [default,inference]
+    depends_on:
+      api: {condition: service_healthy}
+    profiles: [flash]
+    ports: !override ["127.0.0.1:18084:8000"]
+    environment:
+      <<: *providers
+      MINIMAX_OPENAI_BASE_URL: https://api.minimax.io/v1
+      MINIMAX_API_KEY: ${ORBITA_MINIMAX_API_KEY:-}
+      LLM_ANSWER_MODEL: MiniMax-M3.1-Flash
+      LLM_ANSWER_EFFORT: low
+      TOKEN_BUDGET__ANSWER: "1200"
+      TOKEN_BUDGET__REASONING: "2000"
+      RATE_LIMIT__ASK_USER: "20"
+      RATE_LIMIT__ASK_WORKSPACE: "40"
+networks:
+  inference:
+    internal: true

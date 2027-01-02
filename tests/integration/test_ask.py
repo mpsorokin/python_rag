@@ -119,7 +119,7 @@ async def test_ask_verifies_citations_and_records_usage(
     assert (row["operation"], row["model"]) == ("answer", "stub")
     assert (row["input_tokens"], row["output_tokens"]) == (120, 30)
     assert row["cost_usd"] == Decimal("0.0005")
-    assert row["prompt_version"] == "answer-v1"
+    assert row["prompt_version"] == "answer-v2"
 
     events = {record.message: record.__dict__ for record in caplog.records}
     assert events["llm_fallback_used"]["failed_models"] == ["stub"]
@@ -137,6 +137,29 @@ async def test_ask_verifies_citations_and_records_usage(
     assert denied.status_code == 404
     too_long = await client.post(f"{path}/ask", json={"question": "word " * 2_000})
     assert (too_long.status_code, too_long.json()["error"]["code"]) == (422, "question_too_long")
+
+
+async def test_explicit_single_file_uses_a_scoped_prompt(
+    app: FastAPI, client: AsyncClient, connection: AsyncConnection
+) -> None:
+    owner = await sign_up(client)
+    client.headers.update(owner.headers)
+    path = await create_workspace(client, owner)
+    document = await upload(client, path, "Токен действует 15 минут.", "access.md")
+    await upload(client, path, "Пароль действует 90 дней.", "password.md")
+    model = StubLLM(connection, "Токен действует 15 минут [1].")
+    install(app, model)
+    question = "Сколько действуют токен и пароль?"
+    for filters in ({"document_ids": [document]}, {}):
+        response = await client.post(f"{path}/ask", json={"question": question, "filters": filters})
+        assert response.status_code == 200
+        assert response.json()["status"] == "answered"
+    assert "90 дней" not in model.prompts[0]
+    assert "90 дней" in model.prompts[1]
+    versions = await connection.scalars(
+        select(LLMUsage.prompt_version).where(LLMUsage.operation == "answer")
+    )
+    assert set(versions) == {"answer-v2-excerpts", "answer-v2-cyrillic-evidence"}
 
 
 async def test_ask_withholds_what_it_cannot_verify(

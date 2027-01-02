@@ -1,0 +1,58 @@
+{
+  "documents": {
+    "metric": "documents",
+    "total": 188,
+    "by_format": {
+      "txt": 1,
+      "docx": 1,
+      "markdown": 139,
+      "html": 37,
+      "csv": 7,
+      "pdf": 2,
+      "png": 1
+    }
+  },
+  "chunks": {
+    "metric": "chunks",
+    "total": 1665,
+    "by_format": {
+      "txt": 2,
+      "docx": 7,
+      "markdown": 1270,
+      "html": 318,
+      "csv": 60,
+      "pdf": 6,
+      "png": 2
+    }
+  },
+  "tokens": {
+    "metric": "tokens",
+    "total": 83333,
+    "by_format": {
+      "txt": 392,
+      "docx": 380,
+      "markdown": 62325,
+      "html": 14393,
+      "csv": 4509,
+      "pdf": 967,
+      "png": 367
+    }
+  },
+  "bytes": {
+    "metric": "bytes",
+    "total": 742001,
+    "by_format": {
+      "txt": 1738,
+      "docx": 37524,
+      "markdown": 265384,
+      "html": 73355,
+      "csv": 14615,
+      "pdf": 175220,
+      "png": 174165
+    }
+  },
+  "versions": {
+    "1": 188
+  },
+  "index_version": 188
+}

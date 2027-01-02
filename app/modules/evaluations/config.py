@@ -9,13 +9,14 @@ from app.core.config import Settings
 from app.modules.workspaces.schemas import WorkspaceSettings
 from app.providers.embeddings.providers import (
     FakeEmbeddingProvider,
+    LocalQwenProvider,
     OpenAIEmbeddingProvider,
     VoyageEmbeddingProvider,
 )
 from app.providers.llm.factory import load_models
 from app.rag.chunking.base import ChunkStrategy
 from app.rag.evaluation import EvalQuestion
-from app.rag.pipeline import ANSWER_PROMPT
+from app.rag.pipeline import ANSWER_PROMPT, ANSWER_PROMPT_RU, SINGLE_DOCUMENT_PROMPT_RU
 from app.rag.reranking import RERANK_PROMPT
 from app.rag.rewriting import REWRITE_PROMPT
 
@@ -146,9 +147,16 @@ def snapshot(exp: Experiment, settings: Settings) -> dict[str, Any]:
             ).encode()
         ).hexdigest()
     providers: dict[
-        str, type[FakeEmbeddingProvider | OpenAIEmbeddingProvider | VoyageEmbeddingProvider]
+        str,
+        type[
+            FakeEmbeddingProvider
+            | OpenAIEmbeddingProvider
+            | VoyageEmbeddingProvider
+            | LocalQwenProvider
+        ],
     ] = {
         "fake": FakeEmbeddingProvider,
+        "local": LocalQwenProvider,
         "openai": OpenAIEmbeddingProvider,
         "voyage": VoyageEmbeddingProvider,
     }
@@ -167,7 +175,14 @@ def snapshot(exp: Experiment, settings: Settings) -> dict[str, Any]:
             DATASET, [DATASET / "questions.jsonl", *DATASET.glob("corpus/*.md")]
         ),
         "code_sha256": digest(root, [*root.rglob("*.py"), *root.glob("rag/prompts/*.md")]),
-        "prompts": [ANSWER_PROMPT, REWRITE_PROMPT, RERANK_PROMPT, JUDGE_PROMPT],
+        "prompts": [
+            ANSWER_PROMPT,
+            ANSWER_PROMPT_RU,
+            SINGLE_DOCUMENT_PROMPT_RU,
+            REWRITE_PROMPT,
+            RERANK_PROMPT,
+            JUDGE_PROMPT,
+        ],
         "seed": SEED,
         "repetitions": exp.repetitions,
         "questions": [q.id for q in exp.questions()],

@@ -33,6 +33,7 @@ from app.providers.cache.base import Cache, RequestCache, read_through
 from app.providers.llm.errors import LLMError
 from app.rag.embeddings import Embeddings, EmbeddingService
 from app.rag.reranking import MAX_CANDIDATES, RERANK_PROMPT, Reranker, reorder
+from app.rag.retrieval import coverage
 from app.rag.retrieval.base import Retriever
 from app.rag.retrieval.explore import edges, explore, probe
 from app.rag.retrieval.hybrid import HybridRetriever, merge_queries
@@ -127,6 +128,9 @@ class RetrievalService:
             "candidates": settings.retrieval_top_k,
             "filters": body.filters.model_dump(mode="json"),
             "mode": settings.search_mode,
+            "coverage": (coverage.VERSION, settings.context_top_k)
+            if settings.search_mode == "hybrid"
+            else None,
             "agent": settings.agentic_retrieval,
             "graph": settings.graph_retrieval,
             "multi": settings.multi_query_enabled
@@ -253,6 +257,11 @@ class RetrievalService:
         timings["embedding"] = found.embedding_seconds
 
         hits = found.hits
+        if mode == "hybrid":
+            balanced = coverage.cover(query, hits, settings.context_top_k)
+            if balanced is not hits:
+                steps.append("coverage")
+                hits = balanced
         if settings.reranking_enabled and len(hits) > 1:
             candidates, rest = hits[:MAX_CANDIDATES], hits[MAX_CANDIDATES:]
             with _measure(timings, "reranking"), span("reranking"):

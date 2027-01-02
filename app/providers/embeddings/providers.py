@@ -96,6 +96,24 @@ class VoyageEmbeddingProvider(_HTTPProvider):
         return {"output_dimension": self.dimensions, "input_type": kind, "truncation": False}
 
 
+class LocalQwenProvider(_HTTPProvider):
+    """The dedicated development network exposes no model port on the host."""
+
+    url = "http://orbita-embed:8080/v1/embeddings"
+    model_name = "Qwen3-Embedding-0.6B-Q8_0"
+    vendor = LOCAL
+    max_batch = 8
+    max_input_tokens = 4096
+    usd_per_million = Decimal(0)
+
+    def _options(self, kind: InputType) -> dict[str, object]:
+        return {"encoding_format": "float"}
+
+    async def embed_query(self, text: str) -> EmbeddingBatch:
+        instruction = "Retrieve company documents that answer the question"
+        return await super().embed_query(f"Instruct: {instruction}\nQuery: {text}")
+
+
 class FakeEmbeddingProvider(EmbeddingProvider):
     """Identical strings match. These vectors carry no semantic information."""
 
@@ -118,6 +136,8 @@ class FakeEmbeddingProvider(EmbeddingProvider):
 
 def create_provider(settings: Settings, client: httpx.AsyncClient) -> EmbeddingProvider:
     match settings.embedding_provider:
+        case "local":
+            return LocalQwenProvider(client, SecretStr("local"))
         case "openai":
             provider = OpenAIEmbeddingProvider(client, settings.openai_api_key)
             provider.url = settings.openai_base_url.rstrip("/") + "/embeddings"

@@ -36,12 +36,16 @@ from app.rag.context import Context, ContextBuilder, Source
 from app.rag.generation import LLM, LLMService
 from app.rag.history import fit_history
 from app.rag.prompts import Prompt, load_prompt
+from app.rag.retrieval.coverage import focus
 from app.rag.retrieval.service import Retrieval, RetrievalService, Retrieved
 from app.rag.strategy import complex_question
 
 logger = logging.getLogger(__name__)
 
-ANSWER_PROMPT = "answer-v1"
+ANSWER_PROMPT = "answer-v2"
+ANSWER_PROMPT_RU = "answer-v2-cyrillic-evidence"
+SINGLE_DOCUMENT_PROMPT_RU = "answer-v2-excerpts"
+_CYRILLIC = re.compile(r"[а-яё]", re.IGNORECASE)
 _EXCERPT_LENGTH = 300
 _RESULT = TypeAdapter(LLMResult)
 type Emit = Callable[[str, dict[str, object]], Awaitable[None]]
@@ -131,14 +135,17 @@ class RagPipeline:
     ) -> AskResponse:
         self.check_question(body)
         memory = fit_history(history, self._budget.history)
-        prompt, builder = self._prompt, self._builder
+        prompt = self._prompt
+        if _CYRILLIC.search(body.question):
+            single = len(body.filters.document_ids or ()) == 1
+            prompt = load_prompt(SINGLE_DOCUMENT_PROMPT_RU if single else ANSWER_PROMPT_RU)
         if memory:
             instructions = load_prompt("history-v1")
             prompt = Prompt(
-                ANSWER_PROMPT + "+" + instructions.version,
-                self._prompt.text + "\n" + instructions.text,
+                prompt.version + "+" + instructions.version,
+                prompt.text + "\n" + instructions.text,
             )
-            builder = ContextBuilder(self._budget, prompt)
+        builder = self._builder if prompt is self._prompt else ContextBuilder(self._budget, prompt)
         self._event["prompt_version"] = prompt.version
         if emit:
             await emit("retrieval_started", {})
@@ -149,7 +156,10 @@ class RagPipeline:
         stages = found.timings_ms.model_dump(exclude={"total"})
         self._timings |= {stage: duration / 1000 for stage, duration in stages.items()}
         with self._stage("context"):
-            context = builder.build(found.items, settings.context_top_k, history)
+            hits = found.items
+            if found.search_mode == "hybrid" and not memory and not settings.graph_retrieval:
+                hits = focus(body.question, hits)
+            context = builder.build(hits, settings.context_top_k, history)
         self._event |= {
             "search_mode": found.search_mode,
             "degraded": found.degraded,
@@ -340,7 +350,7 @@ def _ms(seconds: float) -> float:
 
 def _refusal(question: str) -> str:
     """No model is involved here, so the language is guessed from the script."""
-    if re.search(r"[а-яё]", question, re.IGNORECASE):
+    if _CYRILLIC.search(question):
         return "В документах недостаточно информации для ответа на этот вопрос."
     return "The documents do not contain enough information to answer this question."
 

@@ -188,6 +188,27 @@ async def test_voyage_distinguishes_inputs_and_sorts_by_index(fake_settings: Set
         assert kinds == ["document", "query"]
 
 
+async def test_local_embeddings_only_instruct_queries(fake_settings: Settings) -> None:
+    inputs = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://orbita-embed:8080/v1/embeddings"
+        body = json.loads(request.content)
+        assert body["model"] == "Qwen3-Embedding-0.6B-Q8_0"
+        inputs.extend(body["input"])
+        return response_for(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        fake_settings.embedding_provider = "local"
+        provider = create_provider(fake_settings, http)
+        await provider.embed_documents(["policy"])
+        await provider.embed_query("When?")
+        assert inputs == [
+            "policy",
+            "Instruct: Retrieve company documents that answer the question\nQuery: When?",
+        ]
+
+
 async def test_no_silent_fallback_or_request_without_key() -> None:
     transport = httpx.MockTransport(AsyncMock(side_effect=AssertionError))
     async with httpx.AsyncClient(transport=transport) as http:
