@@ -6,70 +6,89 @@ x-runtime: &runtime
   mem_limit: 512m
   stop_grace_period: 60s
 
+# Probe every second during startup, then rarely: each probe starts a process.
+x-healthcheck: &healthcheck
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+  start_interval: 1s
+
 x-app: &app
   <<: *runtime
   build: .
   image: knowledgehub-ai:${IMAGE_TAG:-prod}
   environment:
+    # Keys without a value come from the shell or the env file.
+    # Unset ones keep the defaults of app/core/config.py.
     ENVIRONMENT: production
-    LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    GIT_COMMIT: ${GIT_COMMIT:-}
+    LOG_LEVEL:
+    GIT_COMMIT:
     JWT_SECRET: ${PROD_JWT_SECRET:?}
-    FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
-    METRICS_TOKEN: ${METRICS_TOKEN:-}
-    RATE_LIMIT__IP: ${RATE_LIMIT__IP:-600}
-    RATE_LIMIT__AUTH_IP: ${RATE_LIMIT__AUTH_IP:-20}
-    RATE_LIMIT__LOGIN_EMAIL: ${RATE_LIMIT__LOGIN_EMAIL:-20}
-    RATE_LIMIT__USER: ${RATE_LIMIT__USER:-300}
-    RATE_LIMIT__SEARCH_USER: ${RATE_LIMIT__SEARCH_USER:-60}
-    RATE_LIMIT__ASK_USER: ${RATE_LIMIT__ASK_USER:-20}
-    RATE_LIMIT__ASK_WORKSPACE: ${RATE_LIMIT__ASK_WORKSPACE:-60}
-    MAX_CONCURRENT_ASKS: ${MAX_CONCURRENT_ASKS:-20}
-    MAX_DOCUMENTS: ${MAX_DOCUMENTS:-1000}
-    MAX_STORAGE_MB: ${MAX_STORAGE_MB:-2048}
-    DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-5}
-    MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-50}
-    LLM_BUDGET_MODEL: ${LLM_BUDGET_MODEL:-}
-    MINIMAX_RPM: ${MINIMAX_RPM:-100}
+    FORWARDED_ALLOW_IPS:
+    METRICS_TOKEN:
+    RATE_LIMIT__IP:
+    RATE_LIMIT__AUTH_IP:
+    RATE_LIMIT__LOGIN_EMAIL:
+    RATE_LIMIT__USER:
+    RATE_LIMIT__SEARCH_USER:
+    RATE_LIMIT__ASK_USER:
+    RATE_LIMIT__ASK_WORKSPACE:
+    MAX_CONCURRENT_ASKS:
+    MAX_DOCUMENTS:
+    MAX_STORAGE_MB:
+    DAILY_BUDGET_USD:
+    MONTHLY_BUDGET_USD:
+    LLM_BUDGET_MODEL:
+    MINIMAX_RPM:
     POSTGRES_HOST: postgres
-    POSTGRES_PORT: 5432
     POSTGRES_USER: ${POSTGRES_USER:?}
     POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:?}
     POSTGRES_DB: ${POSTGRES_DB:?}
     REDIS_HOST: redis
-    REDIS_PORT: 6379
     REDIS_PASSWORD: ${PROD_REDIS_PASSWORD:?}
-    REDIS_BROKER_DB: ${REDIS_BROKER_DB:-0}
-    REDIS_CACHE_DB: ${REDIS_CACHE_DB:-1}
+    REDIS_BROKER_DB:
+    REDIS_CACHE_DB:
     S3_ENDPOINT_URL: http://s3:8333
     S3_ACCESS_KEY: ${PROD_S3_ACCESS_KEY:?}
     S3_SECRET_KEY: ${PROD_S3_SECRET_KEY:?}
     S3_BUCKET: ${S3_BUCKET:?}
-    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai}
-    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-    VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
-    EMBEDDING_CONCURRENCY: ${EMBEDDING_CONCURRENCY:-4}
-    EMBEDDING_BATCH_TOKENS: ${EMBEDDING_BATCH_TOKENS:-32000}
-    EMBEDDING_TIMEOUT_SECONDS: ${EMBEDDING_TIMEOUT_SECONDS:-20}
-    MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
-    MINIMAX_ANTHROPIC_BASE_URL: ${MINIMAX_ANTHROPIC_BASE_URL:-https://api.minimax.io/anthropic}
-    MINIMAX_OPENAI_BASE_URL: ${MINIMAX_OPENAI_BASE_URL:-https://api.minimax.io/v1}
-    OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-    LLM_ANSWER_MODEL: ${LLM_ANSWER_MODEL:-MiniMax-M3.1-Flash}
-    LLM_ANSWER_EFFORT: ${LLM_ANSWER_EFFORT:-medium}
-    LLM_FALLBACK_MODELS: ${LLM_FALLBACK_MODELS:-}
-    LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
-    LLM_UTILITY_MODEL: ${LLM_UTILITY_MODEL:-MiniMax-M3.1-Flash}
-    LLM_UTILITY_EFFORT: ${LLM_UTILITY_EFFORT:-medium}
-    REWRITE_TIMEOUT_SECONDS: ${REWRITE_TIMEOUT_SECONDS:-4}
-    RERANK_TIMEOUT_SECONDS: ${RERANK_TIMEOUT_SECONDS:-6}
-    TOKEN_BUDGET__SYSTEM: ${TOKEN_BUDGET__SYSTEM:-1000}
-    CHAT_HISTORY_MESSAGES: ${CHAT_HISTORY_MESSAGES:-10}
-    TOKEN_BUDGET__HISTORY: ${TOKEN_BUDGET__HISTORY:-3000}
-    TOKEN_BUDGET__DOCUMENTS: ${TOKEN_BUDGET__DOCUMENTS:-8000}
-    TOKEN_BUDGET__QUESTION: ${TOKEN_BUDGET__QUESTION:-1000}
-    TOKEN_BUDGET__ANSWER: ${TOKEN_BUDGET__ANSWER:-3000}
-    TOKEN_BUDGET__REASONING: ${TOKEN_BUDGET__REASONING:-4000}
+    EMBEDDING_PROVIDER:
+    OPENAI_API_KEY:
+    VOYAGE_API_KEY:
+    EMBEDDING_CONCURRENCY:
+    EMBEDDING_BATCH_TOKENS:
+    EMBEDDING_TIMEOUT_SECONDS:
+    MINIMAX_API_KEY:
+    MINIMAX_ANTHROPIC_BASE_URL:
+    MINIMAX_OPENAI_BASE_URL:
+    OPENAI_BASE_URL:
+    LLM_ANSWER_MODEL:
+    LLM_ANSWER_EFFORT:
+    LLM_FALLBACK_MODELS:
+    LLM_TIMEOUT_SECONDS:
+    LLM_UTILITY_MODEL:
+    LLM_UTILITY_EFFORT:
+    REWRITE_TIMEOUT_SECONDS:
+    RERANK_TIMEOUT_SECONDS:
+    TOKEN_BUDGET__SYSTEM:
+    CHAT_HISTORY_MESSAGES:
+    TOKEN_BUDGET__HISTORY:
+    TOKEN_BUDGET__DOCUMENTS:
+    TOKEN_BUDGET__QUESTION:
+    TOKEN_BUDGET__ANSWER:
+    TOKEN_BUDGET__REASONING:
+
+# Direct dependencies keep the data services up until the application has stopped.
+x-app-dependencies: &app-dependencies
+  postgres:
+    condition: service_healthy
+  s3:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  init:
+    condition: service_completed_successfully
 
 services:
   postgres:
@@ -84,15 +103,12 @@ services:
       # PostgreSQL 18 stores data under a version-specific subdirectory.
       - postgres_data:/var/lib/postgresql
     healthcheck:
+      <<: *healthcheck
       # Probe TCP because the local socket is available before initialization finishes.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   redis:
     <<: *runtime
-    mem_limit: 512m
     image: redis:8-alpine
     environment:
       REDISCLI_AUTH: ${PROD_REDIS_PASSWORD:?}
@@ -100,10 +116,8 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
+      <<: *healthcheck
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   s3:
     <<: *runtime
@@ -116,10 +130,8 @@ services:
     volumes:
       - s3_data:/data
     healthcheck:
+      <<: *healthcheck
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   init:
     <<: *app
@@ -137,28 +149,12 @@ services:
     cpus: 2.0
     mem_limit: 2g
     command: ["celery", "-A", "app.workers.celery_app:app", "worker", "-l", "INFO", "-c", "2"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      s3:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      init:
-        condition: service_completed_successfully
+    depends_on: *app-dependencies
 
   beat:
     <<: *app
     command: ["celery", "-A", "app.workers.celery_app:app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      s3:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      init:
-        condition: service_completed_successfully
+    depends_on: *app-dependencies
 
   api:
     <<: *app
@@ -168,28 +164,18 @@ services:
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
-      s3:
-        condition: service_healthy
+      <<: *app-dependencies
       worker:
         condition: service_started
       beat:
         condition: service_started
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      init:
-        condition: service_completed_successfully
     healthcheck:
+      <<: *healthcheck
       test:
         - CMD
         - python
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 5s
 
   archive:
     profiles: [maintenance]

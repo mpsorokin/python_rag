@@ -33,7 +33,8 @@ TARGET = Path(tempfile.gettempdir()) / "knowledgehub-load.json"
 
 def compose(*arguments: str, **environment: str) -> None:
     # Variables of the shell would take precedence over the env files.
-    names = re.findall(r"\$\{(\w+)", Path("docker-compose.yml").read_text(encoding="utf-8"))
+    text = Path("docker-compose.yml").read_text(encoding="utf-8")
+    names = re.findall(r"\b[A-Z][A-Z0-9_]+\b", text)
     clean = {name: value for name, value in os.environ.items() if name not in names}
     subprocess.run([*COMPOSE, *arguments], check=True, env=clean | environment)  # noqa: S603
 

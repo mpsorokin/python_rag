@@ -80,7 +80,7 @@ def exercise(source: list[str], target: list[str], archive: Path) -> None:
 
 def main() -> None:
     # Ignore all inherited provider settings and local .env files.
-    for name in re.findall(r"\$\{(\w+)", Path(COMPOSE).read_text(encoding="utf-8")):
+    for name in re.findall(r"\b[A-Z][A-Z0-9_]+\b", Path(COMPOSE).read_text(encoding="utf-8")):
         os.environ.pop(name, None)
     for name in (
         "JWT_SECRET",

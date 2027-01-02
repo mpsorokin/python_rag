@@ -1,6 +1,6 @@
 # Single-host production deployment
 
-Use a Linux container engine with Docker Compose v2 or newer. Run the commands from a checkout of the release, in a shell without exported development settings. The examples use Bash and Python 3.12. The stack uses named volumes and only publishes the API on loopback. Allow space for the document store, PostgreSQL, Redis AOF and a full cold backup.
+Use Docker Engine 25 or newer with Linux containers and Docker Compose 2.20.2 or newer. Run the commands from a checkout of the release, in a shell without exported development settings. The examples use Bash and Python 3.12. The stack uses named volumes and only publishes the API on loopback. Allow space for the document store, PostgreSQL, Redis AOF and a full cold backup.
 
 ## First start
 
