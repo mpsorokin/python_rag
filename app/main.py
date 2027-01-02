@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.api import health, metrics
+from app.api.docs import errors
 from app.api.limits import IpLimit
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
@@ -133,5 +134,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         evaluation_router,
         usage_router,
     ):
-        app.include_router(router, prefix="/api/v1", dependencies=[IpLimit])
+        common = (422, 429, 500) if router is auth_router else (401, 422, 429, 500)
+        app.include_router(
+            router, prefix="/api/v1", dependencies=[IpLimit], responses=errors(*common)
+        )
     return app

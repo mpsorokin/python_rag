@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.docs import errors
 from app.api.limits import AskLimit
 from app.db.session import Session
 from app.modules.auth.dependencies import CurrentUser
@@ -63,15 +64,29 @@ async def report(session: AsyncSession, run: EvaluationRun) -> Report:
     )
 
 
-@router.post("/workspaces/{workspace_id}/evaluations", status_code=202, dependencies=[AskLimit])
+@router.post(
+    "/workspaces/{workspace_id}/evaluations",
+    status_code=202,
+    dependencies=[AskLimit],
+    responses=errors(400, 402, 403, WorkspaceNotFoundError),
+)
 async def start(body: Experiment, ctx: AdminContext, session: Session, request: Request) -> RunInfo:
+    """Администратор запускает эксперимент в фоне. Все наборы кроме keyword могут расходовать
+    средства.
+
+    Пример — `{"suite":"keyword","budget_usd":"0.01"}`
+    """
     run = await enqueue(session, ctx.workspace_id, body, request.app.state.settings)
     await request.app.state.dispatch_evaluation(run.id)
     return RunInfo.model_validate(run)
 
 
-@router.get("/evaluations/{run_id}")
+@router.get("/evaluations/{run_id}", responses=errors(WorkspaceNotFoundError))
 async def get_report(run_id: UUID, user: CurrentUser, session: Session) -> Report:
+    """Показывает участнику состояние эксперимента, затраты и результаты по вопросам.
+
+    Пример — `GET /api/v1/evaluations/{run_id}`
+    """
     run = await session.scalar(
         select(EvaluationRun)
         .join(WorkspaceMember, WorkspaceMember.workspace_id == EvaluationRun.workspace_id)

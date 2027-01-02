@@ -8,6 +8,8 @@ Users can register, manage workspace access, upload documents, search their cont
 
 Docker is required.
 
+For a single-host deployment, follow the [production, shutdown and recovery guide](docs/deployment.md).
+
 ```bash
 cp .env.example .env
 # Configure an embedding provider and MINIMAX_API_KEY in .env first.
@@ -324,11 +326,19 @@ Run the checks with these commands:
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"  # Once per cache
 uv run pytest                        # Requires PostgreSQL, Redis and S3
 uv run pytest -m "not integration"   # Runs without external services
+uv run pytest --cov
+uv run coverage report --include='app/modules/*' --fail-under=80
+uv run coverage report --include='app/rag/*' --fail-under=80
 uv run python -m scripts.quick_eval  # Compares search configurations, calls the embedding API and MiniMax
 uv run python -m benchmarks.llm_models --rpm 20  # Calls the configured answer model
 uv run pre-commit install            # Run checks before each commit
 ```
 
 Integration tests create a separate temporary database and apply migrations once per run. They need the `CREATEDB` privilege and permission to install `vector`, both available in the local Compose setup. Regular tests roll back their transaction after each scenario. Tests of concurrent requests need independent transactions, so they run on disposable copies of the test database.
+
+Run pytest from the host with local services on loopback. The suite limits socket connections to loopback and blocks external HTTP requests through both model SDK transports. Download the tokenizer vocabulary before the first run. The live E2E test starts Uvicorn on an ephemeral port and a Celery worker on a private Redis queue. The production rehearsal also checks a prefork worker, shutdown during streaming and a restore to fresh volumes.
+
+The **Paid evaluation** workflow runs only by manual dispatch on `main` with explicit confirmation. Configure the `evaluation` environment with `MINIMAX_API_KEY` and, for vector suites, `OPENAI_API_KEY`. Choose a suite and a USD ceiling within the workspace budget. The workflow retains the JSON export and any generated summary for seven days. Ordinary CI uses offline providers.

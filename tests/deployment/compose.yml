@@ -1,0 +1,20 @@
+# Only the disposable smoke test loads this override.
+services:
+  provider:
+    image: python:3.12-slim
+    configs:
+      - source: provider
+        target: /provider.py
+    command: ["python", "/provider.py"]
+  worker:
+    depends_on:
+      provider:
+        condition: service_started
+  api:
+    depends_on:
+      provider:
+        condition: service_started
+
+configs:
+  provider:
+    file: ./tests/deployment/provider.py

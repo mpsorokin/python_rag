@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import ColumnElement, Date, cast, func, select
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.api.docs import errors
 from app.core.config import Settings
 from app.db.session import Session
 from app.modules.conversations.models import ChatMessage, Feedback
@@ -30,6 +31,7 @@ from app.modules.usage.schemas import (
     UsageTotals,
 )
 from app.modules.workspaces.dependencies import AdminContext
+from app.modules.workspaces.errors import WorkspaceNotFoundError
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["Usage"])
 
@@ -49,10 +51,16 @@ def _within(
     return workspace == workspace_id, created >= start, created < start + timedelta(days=days)
 
 
-@router.get("/usage", summary="Токены, расходы и лимиты")
+@router.get(
+    "/usage", summary="Токены, расходы и лимиты", responses=errors(403, WorkspaceNotFoundError)
+)
 async def usage(
     ctx: AdminContext, session: Session, request: Request, period: DateParams
 ) -> UsageResponse:
+    """Возвращает расходы и бюджет для администратора. Даты UTC включительно, до 92 дней.
+
+    Пример — `GET /api/v1/workspaces/{workspace_id}/usage?from=2027-01-01&to=2027-01-31`
+    """
     settings: Settings = request.app.state.settings
     day = _day(LLMUsage.created_at)
     rows = await session.execute(
@@ -91,10 +99,18 @@ async def usage(
     )
 
 
-@router.get("/analytics", summary="Задержки, ответы в чатах и оценки")
+@router.get(
+    "/analytics",
+    summary="Задержки, ответы в чатах и оценки",
+    responses=errors(403, WorkspaceNotFoundError),
+)
 async def analytics(
     ctx: AdminContext, session: Session, request: Request, period: DateParams
 ) -> AnalyticsResponse:
+    """Возвращает агрегаты по задержкам, оценкам, чатам и файлам без текстов сообщений.
+
+    Пример — `GET /api/v1/workspaces/{workspace_id}/analytics?from=2027-01-01&to=2027-01-31`
+    """
     settings: Settings = request.app.state.settings
     day = _day(LLMUsage.created_at)
     operations = await session.execute(

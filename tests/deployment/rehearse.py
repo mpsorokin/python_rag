@@ -1,0 +1,128 @@
+"""Exercise the production image on two disposable Compose projects, without provider keys."""
+
+import os
+import re
+import secrets
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+from scripts.snapshot import snapshot
+
+COMPOSE = "docker-compose.prod.yml"
+
+
+def wait_job(api: httpx.Client, doc: str, expected: str) -> None:
+    for _ in range(150):
+        status = api.get(f"/documents/{doc}/status").raise_for_status().json()
+        assert status["status"] != "failed", status
+        if status["status"] == expected:
+            return
+        time.sleep(0.2)
+    raise AssertionError(status)
+
+
+def run(compose: list[str], *args: str) -> None:
+    subprocess.run([*compose, *args], check=True)  # noqa: S603
+
+
+def exercise(source: list[str], target: list[str], archive: Path) -> None:
+    run(source, "up", "-d", "--no-build", "--wait", "api")
+    port = os.environ["API_PORT"]
+    with httpx.Client(
+        base_url=f"http://127.0.0.1:{port}/api/v1", timeout=30, trust_env=False
+    ) as api:
+        credentials = {"email": "worker@example.com", "password": secrets.token_hex(16)}
+        api.post("/auth/register", json=credentials).raise_for_status()
+        token = api.post("/auth/login", json=credentials).raise_for_status().json()["access_token"]
+        api.headers["Authorization"] = f"Bearer {token}"
+        workspace = api.post("/workspaces", json={"name": "CI"}).raise_for_status().json()["id"]
+        path = f"/workspaces/{workspace}"
+
+        def upload(text: str) -> str:
+            result = api.post(f"{path}/documents", files={"file": ("sample.txt", text)})
+            return str(result.raise_for_status().json()["id"])
+
+        first = upload("Tokens expire after 15 minutes.")
+        wait_job(api, first, "ready")
+        conversation = api.post(f"{path}/conversations").raise_for_status().json()
+        messages = f"/conversations/{conversation['id']}/messages"
+        second = upload("pending while the worker is stopping")
+        wait_job(api, second, "embedding")
+        question = {"question": "When do tokens expire?"}
+        with api.stream("POST", f"{messages}/stream", json=question) as stream:
+            lines = stream.raise_for_status().iter_lines()
+            assert next(line for line in lines if line == "event: token")
+            with subprocess.Popen([*source, "stop"]) as stopping:  # noqa: S603
+                rest = list(lines)
+                assert "event: completed" in rest and "15 minutes" in rest[-2], rest
+                assert stopping.wait(timeout=120) == 0
+        print("Stream completed during shutdown", flush=True)
+        snapshot(source, archive, restore=False)
+        snapshot(target, archive, restore=True)
+        run(target, "up", "-d", "--no-build", "--wait", "api")
+        history = api.get(messages).raise_for_status().json()["items"]
+        assert history[-1]["status"] == "answered" and "15 minutes" in history[-1]["content"]
+        assert history[-1]["sources"][0]["document_id"] == first
+        status = api.get(f"/documents/{second}/status").raise_for_status().json()
+        assert status["status"] == "ready" and status["searchable"], status
+        api.post(f"/documents/{first}/reindex").raise_for_status()
+        wait_job(api, first, "ready")
+        chunks = api.get(f"/documents/{first}/chunks").raise_for_status().json()["items"]
+        assert "15 minutes" in chunks[0]["content"]
+        assert chunks[0]["id"] != history[-1]["sources"][0]["chunk_id"]
+        print("Verified restored chat, worker publication and S3 reindex", flush=True)
+
+
+def main() -> None:
+    # Ignore all inherited provider settings and local .env files.
+    for name in re.findall(r"\$\{(\w+)", Path(COMPOSE).read_text(encoding="utf-8")):
+        os.environ.pop(name, None)
+    for name in (
+        "JWT_SECRET",
+        "POSTGRES_PASSWORD",
+        "REDIS_PASSWORD",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
+    ):
+        os.environ[f"PROD_{name}"] = secrets.token_hex(24)
+    os.environ.update(
+        IMAGE_TAG="stage11-check",
+        API_PORT="18081",
+        OPENAI_API_KEY="offline",
+        MINIMAX_API_KEY="offline",
+        OPENAI_BASE_URL="http://provider:8080/v1",
+        MINIMAX_OPENAI_BASE_URL="http://provider:8080/v1",
+        MINIMAX_ANTHROPIC_BASE_URL="http://provider:8080/anthropic",
+    )
+    prefix = f"kh-check-{uuid4().hex[:12]}"
+    compose = [
+        "docker",
+        "compose",
+        "--env-file",
+        ".env.example",
+        "-f",
+        COMPOSE,
+        "-f",
+        "tests/deployment/compose.yml",
+        "-p",
+    ]
+    source, target = [*compose, prefix], [*compose, prefix + "-restore"]
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            exercise(source, target, Path(folder) / "snapshot.tar.gz")
+        except Exception:
+            for project in (source, target):
+                run(project, "logs", "--tail", "30")
+            raise
+        finally:
+            for project in (source, target):
+                run(project, "down", "-v")
+
+
+if __name__ == "__main__":
+    main()

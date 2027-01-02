@@ -138,11 +138,18 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def check_jwt_secret(self) -> Self:
-        if self.environment == "production" and self.jwt_secret.get_secret_value().startswith(
-            "local-dev-only"
-        ):
-            raise ValueError("Replace the JWT_SECRET value from .env.example")
+    def check_production_secrets(self) -> Self:
+        if self.environment == "production":
+            credentials = {
+                "JWT_SECRET": self.jwt_secret.get_secret_value(),
+                "POSTGRES_PASSWORD": self.postgres_password.get_secret_value(),
+                "REDIS_PASSWORD": self.redis_password.get_secret_value(),
+                "S3_ACCESS_KEY": self.s3_access_key.get_secret_value(),
+                "S3_SECRET_KEY": self.s3_secret_key.get_secret_value(),
+            }
+            for name, value in credentials.items():
+                if not value.strip() or value.startswith("local-dev-only"):
+                    raise ValueError(f"Replace the {name} value from .env.example")
         return self
 
     @property

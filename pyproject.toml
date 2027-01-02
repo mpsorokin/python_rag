@@ -67,11 +67,18 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers --allow-hosts=127.0.0.1,::1,localhost --allow-unix-socket"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 markers = ["integration: нужны запущенные PostgreSQL, Redis и S3 (docker compose up -d --wait postgres redis s3)"]
+
+[tool.coverage.run]
+source = ["app/modules", "app/rag"]
+
+[tool.coverage.report]
+precision = 2
+fail_under = 80
 
 [dependency-groups]
 dev = [
@@ -80,6 +87,8 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
     "ruff>=0.17.8",
     "types-aioboto3[s3]>=15.5.0",
 ]

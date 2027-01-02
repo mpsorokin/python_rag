@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
+from app.api.docs import errors
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/health", tags=["Infrastructure"])
 
@@ -56,19 +58,42 @@ def get_readiness_probe(request: Request) -> ReadinessProbe:
     return probe
 
 
-@router.get("/live", summary="Процесс работает")
+@router.get(
+    "/live",
+    summary="Процесс работает",
+    responses={
+        **errors(500),
+        200: {"content": {"application/json": {"example": {"status": "ok"}}}},
+    },
+)
 async def live() -> LivenessResponse:
+    """Проверяет только процесс API без обращений к зависимостям."""
     return LivenessResponse()
 
 
 @router.get(
     "/ready",
     summary="Зависимости доступны",
-    responses={HTTPStatus.SERVICE_UNAVAILABLE: {"model": ReadinessResponse}},
+    responses={
+        **errors(500),
+        HTTPStatus.SERVICE_UNAVAILABLE: {"model": ReadinessResponse},
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "status": "ok",
+                        "checks": {"postgres": "ok", "redis": "ok", "s3": "ok"},
+                    }
+                }
+            }
+        },
+    },
 )
 async def ready(
     response: Response, probe: Annotated[ReadinessProbe, Depends(get_readiness_probe)]
 ) -> ReadinessResponse:
+    """Проверяет PostgreSQL, Redis и S3 параллельно. При любом сбое возвращает 503 и результаты
+    проверок."""
     result = await probe.run()
     if result.status != "ok":
         response.status_code = HTTPStatus.SERVICE_UNAVAILABLE

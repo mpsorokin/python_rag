@@ -1,0 +1,66 @@
+name: Paid evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Evaluation suite
+        type: choice
+        options: [smoke, keyword-smoke, keyword-dev, dev, sweep, test]
+        required: true
+      budget:
+        description: Estimated spending ceiling in USD (workspace limit applies)
+        type: string
+        required: true
+        default: "0.05"
+      confirm:
+        description: I authorize paid provider calls
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paid-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: inputs.confirm && github.ref == 'refs/heads/main'
+    environment: evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: cp .env.example .env
+      - run: docker compose up -d --wait postgres redis
+      - run: uv run alembic upgrade head
+      - name: Create a workspace in this runner's disposable database
+        run: |
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U knowledgehub -d knowledgehub <<'SQL'
+          INSERT INTO workspaces (id, name, settings, embedding_model)
+          VALUES ('00000000-0000-4000-8000-000000000001', 'evaluation', '{}', 'text-embedding-3-small');
+          SQL
+      - name: Run the selected experiment
+        env:
+          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GIT_COMMIT: ${{ github.sha }}
+          SUITE: ${{ inputs.suite }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          uv run python -m scripts.evaluate --workspace 00000000-0000-4000-8000-000000000001 \
+            --suite "$SUITE" --budget-usd "$BUDGET" --output evaluation.json
+      - run: uv run python -m scripts.evaluation_report evaluation.json --output summary.md
+      - if: always() && hashFiles('evaluation.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-${{ github.run_id }}
+          path: |
+            evaluation.json
+            summary.md
+          retention-days: 7

@@ -1,9 +1,32 @@
 import logging
 from collections.abc import Iterator
 
+import httpx
+import httpx2
 import pytest
 
 from app.core.config import Settings
+
+
+@pytest.fixture(autouse=True, scope="session")
+def offline_providers() -> Iterator[None]:
+    # Windows Proactor can bypass socket.connect. Block both SDK transports before DNS,
+    # even with a local proxy configured. MockTransport and ASGITransport still work.
+    async def local_only(transport: object, request: httpx.Request | httpx2.Request) -> object:
+        if request.url.host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("External HTTP disabled in tests")
+        if isinstance(transport, httpx.AsyncHTTPTransport) and isinstance(request, httpx.Request):
+            return await send(transport, request)
+        if isinstance(transport, httpx2.AsyncHTTPTransport) and isinstance(request, httpx2.Request):
+            return await send2(transport, request)
+        raise TypeError("Unsupported transport")
+
+    send = httpx.AsyncHTTPTransport.handle_async_request
+    send2 = httpx2.AsyncHTTPTransport.handle_async_request
+    with pytest.MonkeyPatch.context() as patch:
+        for cls in (httpx.AsyncHTTPTransport, httpx2.AsyncHTTPTransport):
+            patch.setattr(cls, "handle_async_request", local_only)
+        yield
 
 
 @pytest.fixture(autouse=True)

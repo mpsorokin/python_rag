@@ -41,6 +41,7 @@ jobs:
           git /repo --no-banner --redact
 
   test:
+    needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -55,40 +56,25 @@ jobs:
       - run: uv run alembic upgrade head
       - run: uv run alembic check
       - run: uv run python -m scripts.init_storage
-      - run: uv run pytest
+      - name: Cache the tokenizer vocabulary before restricted tests
+        run: uv run python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Run offline tests and enforce 80% in each package
+        run: |
+          uv run pytest --cov --cov-report=term:skip-covered
+          uv run coverage report --include='app/modules/*' --fail-under=80
+          uv run coverage report --include='app/rag/*' --fail-under=80
       - if: failure()
         run: docker compose logs
 
   stack:
+    needs: [test, security]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      EMBEDDING_PROVIDER: fake
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: cp .env.example .env
-      - run: docker compose up -d --build --wait api
-      - run: curl --fail --silent --show-error http://localhost:8000/health/ready
-      - name: Index a document through the Redis broker and Celery worker
-        run: |
-          docker compose exec -T api python - <<'PY'
-          import time
-          import httpx
-
-          with httpx.Client(base_url="http://127.0.0.1:8000/api/v1") as client:
-              credentials = {"email": "worker@example.com", "password": "ci-only-password"}
-              client.post("/auth/register", json=credentials).raise_for_status()
-              token = client.post("/auth/login", json=credentials).raise_for_status().json()["access_token"]
-              client.headers["Authorization"] = f"Bearer {token}"
-              workspace = client.post("/workspaces", json={"name": "CI"}).raise_for_status().json()["id"]
-              upload = client.post(f"/workspaces/{workspace}/documents", files={"file": ("sample.txt", b"sample")})
-              document = upload.raise_for_status().json()["id"]
-              for _ in range(45):
-                  job = client.get(f"/documents/{document}/status").raise_for_status().json()
-                  if job["status"] in ("ready", "failed"):
-                      break
-                  time.sleep(1)
-              assert job["status"] == "ready" and job["searchable"], job
-          PY
-      - if: failure()
-        run: docker compose logs
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Build production image
+        run: docker build -t knowledgehub-ai:stage11-check .
+      - name: Verify startup, graceful shutdown, backup and recovery
+        run: uv run python -m tests.deployment.rehearse
