@@ -104,7 +104,7 @@ class Settings(BaseSettings):
     rerank_timeout_seconds: float = Field(default=6, gt=0)
 
     # The limit of one MiniMax account, shared by the API and the workers.
-    minimax_rpm: int = Field(default=200, ge=10)
+    minimax_rpm: int = Field(default=100, ge=10)
     rate_limit: RateLimits = RateLimits()
     max_concurrent_asks: int = Field(default=20, ge=1, description="Per workspace")
     max_documents: int = Field(default=1_000, ge=1, description="Per workspace")

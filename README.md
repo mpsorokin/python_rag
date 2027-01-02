@@ -303,7 +303,7 @@ histogram_quantile(0.95, sum by (stage, le) (rate(rag_stage_duration_seconds_buc
 
 Measured latencies and limits under load are in [docs/benchmarks/performance.md](docs/benchmarks/performance.md).
 
-**An M Plan key may allow fewer requests than the default `MINIMAX_RPM=200`.** In one test about 45 requests within 20 seconds led to a rejection. Lower the value if `llm_provider_failed` with `llm_rate_limited` appears in the log.
+**The default `MINIMAX_RPM=100` is half of the documented account limit**, because an M Plan key may allow less: in one test about 45 requests within 20 seconds led to a rejection. With reranking on, 100 calls are about 50 questions per minute. Lower the value if `llm_provider_failed` with `llm_rate_limited` appears in the log.
 
 ## Development
 

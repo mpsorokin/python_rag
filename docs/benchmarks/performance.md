@@ -46,7 +46,7 @@ No request failed. With 15 to 160 answers per row, differences of a second at p9
 
 ### With the limit of a MiniMax account
 
-The runs above lift the outgoing limit to measure the service itself. With the documented 200 calls per minute and 20 users asking without pauses, 130 of 184 questions were answered in 60 seconds, with a first token after 5.7 s p50 and 9.7 s p95. The others failed with `llm_busy` after waiting up to five seconds for a slot. Every question needs two calls, so **one account serves about 100 questions per minute**. This limit is reached long before the limits of the service. When the limit is tight, reranking is skipped first. An M Plan key may allow even fewer calls.
+The runs above lift the outgoing limit to measure the service itself. With the documented 200 calls per minute and 20 users asking without pauses, 130 of 184 questions were answered in 60 seconds, with a first token after 5.7 s p50 and 9.7 s p95. The others failed with `llm_busy` after waiting up to five seconds for a slot. Every question needs two calls, so **one account serves about 100 questions per minute**. This limit is reached long before the limits of the service. When the limit is tight, reranking is skipped first. An M Plan key may allow even fewer calls, so the default is now `MINIMAX_RPM=100`, about 50 questions per minute. That setting was not measured.
 
 ## 2. Bulk upload
 
