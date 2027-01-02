@@ -17,6 +17,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.core.security import hash_password
 from app.db.session import create_engine, create_session_factory
 from app.modules.auth.router import router as auth_router
+from app.modules.conversations.router import router as conversation_router
 from app.modules.documents.router import router as document_router
 from app.modules.search.router import router as search_router
 from app.modules.usage.service import usage_recorder
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             create_s3_client(settings) as s3,
             httpx.AsyncClient(timeout=settings.embedding_timeout_seconds) as client,
             aclosing(create_llm(settings)) as llm,
+            aclosing(create_utility_llm(settings, settings.llm_timeout_seconds)) as summary,
             aclosing(create_utility_llm(settings, settings.rewrite_timeout_seconds)) as rewriting,
             aclosing(create_utility_llm(settings, settings.rerank_timeout_seconds)) as reranking,
         ):
@@ -64,6 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             record = usage_recorder(app.state.session_factory)
             effort = settings.llm_utility_effort
             app.state.llm = LLMService(llm, record)
+            app.state.summarizer = LLMService(summary, record)
             app.state.rewriter = LLMQueryRewriter(LLMService(rewriting, record), effort)
             app.state.reranker = LLMReranker(LLMService(reranking, record), effort)
 
@@ -100,5 +103,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(workspace_router, prefix="/api/v1")
     app.include_router(document_router, prefix="/api/v1")
+    app.include_router(conversation_router, prefix="/api/v1")
     app.include_router(search_router, prefix="/api/v1")
     return app

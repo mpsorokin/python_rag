@@ -44,7 +44,8 @@ async def read_through[T](
         if value is None:
             value = await load()
             seconds = ttl(value) if callable(ttl) else ttl
-            await cache.set(key, codec.dump_json(value), seconds)
+            if seconds > 0:
+                await cache.set(key, codec.dump_json(value), seconds)
         return value
 
 

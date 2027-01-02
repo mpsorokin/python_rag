@@ -51,3 +51,57 @@ def check_citations(text: str, source_ids: Collection[int]) -> CheckedAnswer:
 
     checked = _CITATION.sub(replace, text).strip()
     return CheckedAnswer(checked, sorted(cited), total, invalid)
+
+
+_PARTIAL_IDS = re.compile(r"[ \t]*\[[\d,\s]*$")
+_MARKER_PREFIXES = tuple(REFUSAL_MARKER[:i] for i in range(1, len(REFUSAL_MARKER)))
+
+
+class TokenBuffer:
+    """Keep ambiguous suffixes until the next delta. The full answer is checked at EOF."""
+
+    def __init__(self, source_ids: Collection[int]) -> None:
+        self._ids = source_ids
+        self._pending = ""
+        self._leading = True
+        self._code = ""
+
+    def feed(self, delta: str) -> str:
+        text = self._pending + delta
+        if self._leading:
+            prefix = text.lstrip(" \t\r\n*_`")
+            if REFUSAL_MARKER.startswith(prefix):
+                self._pending = text
+                return ""
+            refused, visible = split_refusal(text)
+            if refused:
+                self._ids = ()
+                if not visible:
+                    self._pending = text
+                    return ""
+                text = _LEADING_MARKER.sub("", text)
+            self._leading = False
+
+        text = text.replace(REFUSAL_MARKER, "")
+        end = len(text.rstrip())
+        for marker in _MARKER_PREFIXES:
+            if text.endswith(marker):
+                end = len(text) - len(marker)
+                break
+        if match := _PARTIAL_IDS.search(text[:end]):
+            end = match.start()
+        # A backtick can still become a fenced code block.
+        if text[:end].endswith("`"):
+            end = len(text[:end].rstrip("`"))
+        self._pending = text[end:]
+        parts = re.split(r"(```|`|\n)", text[:end])
+        for i, part in enumerate(parts):
+            if part in {"`", "```"}:
+                if self._code in {"", part}:
+                    self._code = "" if self._code else part
+            elif part == "\n" and self._code == "`":
+                self._code = ""
+            elif not self._code and "[" in part:
+                # Sentinels preserve spaces at both edges of an incremental fragment.
+                parts[i] = check_citations("." + part + ".", self._ids).text[1:-1]
+        return "".join(parts)

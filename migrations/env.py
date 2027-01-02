@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import get_settings
 from app.db.base import Base
 from app.modules.auth import models as auth_models  # noqa: F401
+from app.modules.conversations import models as conversation_models  # noqa: F401
 from app.modules.documents import models as document_models  # noqa: F401
 from app.modules.usage import models as usage_models  # noqa: F401
 from app.modules.workspaces import models as workspace_models  # noqa: F401

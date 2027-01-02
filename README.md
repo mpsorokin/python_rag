@@ -134,7 +134,7 @@ If reranking or rewriting fails or exceeds `RERANK_TIMEOUT_SECONDS` or `REWRITE_
 
 Send the same request to `POST /workspaces/{workspace_id}/retrieve` for diagnostics: the search mode, `rewritten_query`, the position of each chunk after every stage in `ranks`, stage durations in `timings_ms`, the effective model and the `exact_fallback` flag. The flag means that vector search found fewer chunks than it needed and repeated the query with exact ordering. See the [comparison of search configurations](docs/benchmarks/retrieval.md) and the [pgvector measurements](docs/benchmarks/vector-index.md).
 
-The API checks membership and reads current versions from PostgreSQL before using Redis. Workspace settings and retrieval results expire after five minutes. Publishing or deleting a document increments the index version, so the next search uses a new key. Changes to workspace settings have their own revision. Concurrent requests share a lock per key. A retrieval cache hit reports zero time for rewriting, embedding and reranking. Generated answers are never cached.
+The API checks membership and reads current versions from PostgreSQL before using Redis. Workspace settings and retrieval results expire after five minutes. Publishing or deleting a document increments the index version, so the next search uses a new key. Changes to workspace settings have their own revision. Concurrent requests share a lock per key. A retrieval cache hit reports zero time for rewriting, embedding and reranking. Complete replies from the primary model are cached for ten minutes. The key accounts for the user, workspace, index version, settings, models, prompt version, filters, question, rendered history and ordered passages. A hit reports zero generation tokens. Regeneration and degraded retrieval bypass this cache.
 
 Compose uses Redis database 0 for Celery and 1 for the cache (`REDIS_BROKER_DB` and `REDIS_CACHE_DB`). The server uses `noeviction`. If Redis goes down, searches bypass the cache, readiness reports the outage and new indexing jobs wait in PostgreSQL for recovery.
 
@@ -188,7 +188,44 @@ Any workspace member can ask a question with `POST /workspaces/{workspace_id}/as
 
 Citations of passages that were not in the context are removed. This proves that a cited passage exists and was shown to the model, not that it supports the statement. With `citations_required` turned off in the workspace settings, answers without citations are returned too. `usage` covers only the answer itself, not reranking or rewriting.
 
-One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history, 8,000 for documents, 1,000 for the question and 3,000 for the answer. Reasoning has a separate reserve. Change the limits with the `TOKEN_BUDGET__*` variables. Conversation history is not used yet. A longer question returns `422 question_too_long`.
+One request uses up to 16,000 tokens: 1,000 for instructions, 3,000 for history, 8,000 for documents, 1,000 for the question and 3,000 for the answer. Reasoning has a separate reserve. Change the limits with the `TOKEN_BUDGET__*` variables. Questions above their limit return `422 question_too_long` before generation.
+
+### Private conversations
+
+Apply migration `0006` with `uv run alembic upgrade head`. Every workspace member can create chats. Only their author with active membership can read or change them. Other users receive `404`, including workspace owners.
+
+| Request under `/api/v1` | Action |
+|---|---|
+| `POST /workspaces/{id}/conversations` | Create a chat with an optional `{"title":"Sign-in"}` |
+| `GET /workspaces/{id}/conversations` | List your chats |
+| `PATCH /conversations/{id}` | Rename with `{"title":"Tokens"}` |
+| `GET /conversations/{id}/messages` | Read messages, variants, citations and feedback. Both lists accept `page` and `page_size` |
+| `POST /conversations/{id}/messages` | Send the same JSON as `/ask`. The response also contains `message_id` |
+| `POST /messages/{id}/regenerate` | Generate a new variant of an assistant reply with the original question and filters |
+| `POST /messages/{id}/feedback` | Set or replace a vote with `{"rating":1,"comment":"Helpful"}`. Use `1` or `-1`. The comment is optional |
+| `DELETE /conversations/{id}` | Delete the chat, its messages, source snapshots and feedback |
+
+Variants share a position. The latest successful variant enters the next prompt. The model sees up to `CHAT_HISTORY_MESSAGES` recent messages (default 10) and a background summary of earlier turns. History and documents share their combined allowance. Oldest history drops first, then lower-ranked passages. With history available, the utility model resolves follow-ups and rewrites the question in one step, even when standalone rewriting is disabled. The reranker uses this standalone query. The answer model sees the original question.
+
+**Deleting or reindexing a document preserves earlier quotations in chat history.** A citation keeps the filename, section, page and excerpt. Its chunk and document IDs become null when those rows disappear.
+
+### Streaming a reply
+
+Use `POST /workspaces/{id}/ask/stream` for one question or `POST /conversations/{id}/messages/stream` for a stored turn. Both accept the same body as `/ask`. In a browser use `fetch` with a streaming response reader. Native `EventSource` only supports GET.
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"question":"How long does it last?"}' \
+  "http://localhost:8000/api/v1/conversations/$CHAT_ID/messages/stream"
+```
+
+Read blank-line-separated SSE events. Ignore heartbeat comments starting with `:`. Each `data` line holds a JSON object.
+
+1. `retrieval_started` opens the stream.
+2. `sources` gives the number of candidate passages in `count`.
+3. Append each `token.text` to a provisional answer.
+4. Replace it with `completed.answer` after verification. Use the final `status`, `sources`, `usage` and `message_id`. One-off questions have a transient ID.
+5. An `error` event ends a failed stream with a safe code and message. A disconnect stops generation and marks a pending chat reply `cancelled`. Failed and cancelled replies stay out of subsequent prompts.
 
 See the [comparison of answer models](docs/benchmarks/answer-models.md).
 

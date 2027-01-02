@@ -100,6 +100,7 @@ async def app(
         record = usage_recorder(app.state.session_factory)
         utility = LLMService(create_utility_llm(db_settings, 5), record)
         app.state.llm = LLMService(create_llm(db_settings), record)
+        app.state.summarizer = utility
         app.state.rewriter = LLMQueryRewriter(utility, "low")
         app.state.reranker = LLMReranker(utility, "low")
         yield app

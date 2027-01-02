@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Annotated
 
@@ -34,7 +35,7 @@ from app.rag.retrieval.base import Retriever
 from app.rag.retrieval.hybrid import HybridRetriever
 from app.rag.retrieval.keyword import KeywordRetriever
 from app.rag.retrieval.vector import VectorRetriever
-from app.rag.rewriting import REWRITE_PROMPT, QueryTransformer
+from app.rag.rewriting import CONTEXTUAL_PROMPT, REWRITE_PROMPT, QueryTransformer
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,13 @@ _RESULT = TypeAdapter(_Result)
 
 def _ttl(result: _Result) -> int:
     return keys.DEGRADED_TTL if result.degraded else keys.RETRIEVAL_TTL
+
+
+@dataclass(frozen=True)
+class Retrieved:
+    response: RetrievalResponse
+    settings: WorkspaceSettings
+    index_version: int
 
 
 class RetrievalService:
@@ -79,12 +87,11 @@ class RetrievalService:
         }
 
     async def retrieve(self, ctx: WorkspaceContext, body: SearchRequest) -> RetrievalResponse:
-        result, _ = await self.retrieve_with_settings(ctx, body)
-        return result
+        return (await self.retrieve_with_settings(ctx, body)).response
 
     async def retrieve_with_settings(
-        self, ctx: WorkspaceContext, body: SearchRequest
-    ) -> tuple[RetrievalResponse, WorkspaceSettings]:
+        self, ctx: WorkspaceContext, body: SearchRequest, history: str = ""
+    ) -> Retrieved:
         start = perf_counter()
         # Never cache membership, the current index pointer or the settings revision.
         row = (
@@ -110,7 +117,9 @@ class RetrievalService:
             "mode": settings.search_mode,
             "llm": self._settings.llm_utility_model,
             "rerank": settings.reranking_enabled and RERANK_PROMPT,
-            "rewrite": settings.query_rewriting_enabled and REWRITE_PROMPT,
+            "rewrite": (settings.query_rewriting_enabled or bool(history)) and REWRITE_PROMPT,
+            "contextual": history and CONTEXTUAL_PROMPT,
+            "history": history,
         }
         # Steps that did not run, for example on a cache hit, take no time.
         timings = {"rewriting": 0.0, "embedding": 0.0, "reranking": 0.0}
@@ -120,23 +129,27 @@ class RetrievalService:
             keys.retrieval(ctx.workspace_id, version, model, options, body.query),
             _ttl,
             _RESULT,
-            lambda: self._run(ctx, body, settings, top_k, timings),
+            lambda: self._run(ctx, body, settings, top_k, timings, history),
         )
         end = perf_counter()
-        return RetrievalResponse(
-            items=result.hits,
-            degraded=result.degraded,
-            search_mode=settings.search_mode,
-            rewritten_query=result.rewritten_query,
-            embedding_model=model,
-            top_k=top_k,
-            exact_fallback=result.exact_fallback,
-            timings_ms=StageTimings(
-                **{name: seconds * 1000 for name, seconds in timings.items()},
-                retrieval=(end - before_search - sum(timings.values())) * 1000,
-                total=(end - start) * 1000,
+        return Retrieved(
+            RetrievalResponse(
+                items=result.hits,
+                degraded=result.degraded,
+                search_mode=settings.search_mode,
+                rewritten_query=result.rewritten_query,
+                embedding_model=model,
+                top_k=top_k,
+                exact_fallback=result.exact_fallback,
+                timings_ms=StageTimings(
+                    **{name: seconds * 1000 for name, seconds in timings.items()},
+                    retrieval=(end - before_search - sum(timings.values())) * 1000,
+                    total=(end - start) * 1000,
+                ),
             ),
-        ), settings
+            settings,
+            version,
+        )
 
     async def _load_settings(self, ctx: WorkspaceContext, revision: int) -> WorkspaceSettings:
         async def load() -> WorkspaceSettings:
@@ -158,14 +171,15 @@ class RetrievalService:
         settings: WorkspaceSettings,
         top_k: int,
         timings: dict[str, float],
+        history: str = "",
     ) -> _Result:
         degraded: list[OptionalStage] = []
         rewritten: str | None = None
-        if settings.query_rewriting_enabled:
+        if history or settings.query_rewriting_enabled:
             with _measure(timings, "rewriting"):
                 rewritten = await _attempt(
                     "rewriting",
-                    self._rewriter.transform(ctx.workspace_id, body.query),
+                    self._rewriter.transform(ctx.workspace_id, body.query, history),
                     self._settings.rewrite_timeout_seconds,
                 )
             if rewritten is None:
@@ -184,10 +198,14 @@ class RetrievalService:
         if settings.reranking_enabled and len(hits) > 1:
             candidates, rest = hits[:MAX_CANDIDATES], hits[MAX_CANDIDATES:]
             with _measure(timings, "reranking"):
-                # Relevance is judged against the question itself, not its rewritten form.
+                # A follow-up alone may not even name the subject.
                 order = await _attempt(
                     "reranking",
-                    self._reranker.rank(ctx.workspace_id, body.query, candidates),
+                    self._reranker.rank(
+                        ctx.workspace_id,
+                        rewritten if history and rewritten else body.query,
+                        candidates,
+                    ),
                     self._settings.rerank_timeout_seconds,
                 )
             if order is None:

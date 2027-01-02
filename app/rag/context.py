@@ -9,11 +9,15 @@ from app.core.config import TokenBudget
 from app.core.exceptions import AppError
 from app.modules.search.schemas import SearchHit
 from app.providers.llm.base import Message
+from app.rag.history import fit_history
 from app.rag.prompts import Prompt
 from app.rag.tokens import ESTIMATE_MARGIN, estimate_tokens, token_offsets
 
 # Document text must not be able to close its own block or open another one.
-_PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:source|context|question|candidate)\b)", re.IGNORECASE)
+_PROMPT_TAG = re.compile(
+    r"<(?=\s*/?\s*(?:source|context|question|candidate|history|summary|user|assistant)\b)",
+    re.IGNORECASE,
+)
 
 
 class QuestionTooLongError(AppError):
@@ -35,6 +39,7 @@ class Context:
     sources: list[Source]
     text: str
     tokens: int
+    history: str = ""
 
 
 def escape_tags(text: str) -> str:
@@ -56,20 +61,24 @@ def render_block(tag: str, number: int, hit: SearchHit, body: str) -> str:
 
 class ContextBuilder:
     def __init__(self, budget: TokenBudget, prompt: Prompt) -> None:
-        if estimate_tokens(prompt.text) > budget.system:
+        # Include the static user-message framing in the reserved system allowance.
+        framing = "<context>\n\n</context>\n\n<question>\n\n</question>"
+        if estimate_tokens(prompt.text) + estimate_tokens(framing) > budget.system:
             raise ValueError("The system prompt exceeds its token budget")
         self._budget = budget
         self._prompt = prompt
 
     def check_question(self, question: str) -> None:
-        if estimate_tokens(question) > self._budget.question:
+        if estimate_tokens(escape_tags(question)) > self._budget.question:
             raise QuestionTooLongError(self._budget.question)
 
-    def build(self, hits: Sequence[SearchHit], limit: int) -> Context:
+    def build(self, hits: Sequence[SearchHit], limit: int, history: Sequence[str] = ()) -> Context:
         """Take chunks in rank order, skipping repeats and those that no longer fit."""
         sources: list[Source] = []
         blocks: list[str] = []
         seen: list[str] = []
+        # A busy conversation can give its history allowance to higher-ranked documents.
+        capacity = self._budget.documents + (self._budget.history if history else 0)
         used = 0
         for hit in hits:
             if len(sources) == limit:
@@ -78,23 +87,28 @@ class ContextBuilder:
             if any(normalized in text for text in seen):
                 continue
             block = render_block("source", len(sources) + 1, hit, escape_tags(hit.content))
-            tokens = estimate_tokens(block)
-            if used + tokens > self._budget.documents:
+            tokens = estimate_tokens(("\n\n" if blocks else "") + block)
+            if used + tokens > capacity:
                 if sources:
+                    if history:
+                        break
                     continue
                 # A single chunk may exceed the whole budget. Part of the best match
                 # is more useful than a refusal.
-                block = self._truncated(hit)
+                block = self._truncated(hit, capacity)
                 tokens = estimate_tokens(block)
+                if tokens > capacity:
+                    break
             sources.append(Source(len(sources) + 1, hit))
             blocks.append(block)
             seen.append(normalized)
             used += tokens
-        return Context(sources, "\n\n".join(blocks), used)
+        memory = fit_history(history, min(self._budget.history, capacity - used))
+        return Context(sources, "\n\n".join(blocks), used, memory)
 
-    def _truncated(self, hit: SearchHit) -> str:
+    def _truncated(self, hit: SearchHit, capacity: int) -> str:
         body = escape_tags(hit.content)
-        available = self._budget.documents - estimate_tokens(render_block("source", 1, hit, ""))
+        available = capacity - estimate_tokens(render_block("source", 1, hit, ""))
         # Cutting can change a few tokens around the edge.
         keep = max(0, int(available / ESTIMATE_MARGIN) - 8)
         offsets = token_offsets(body)
@@ -105,7 +119,7 @@ class ContextBuilder:
             Message("system", self._prompt.text),
             Message(
                 "user",
-                f"<context>\n{context.text}\n</context>\n\n"
+                f"{context.history}<context>\n{context.text}\n</context>\n\n"
                 f"<question>\n{escape_tags(question)}\n</question>",
             ),
         ]

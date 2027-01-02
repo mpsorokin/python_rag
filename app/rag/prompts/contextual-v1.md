@@ -1,0 +1,1 @@
+Use the preceding conversation to turn the current question into a standalone search query. Resolve pronouns and omitted subjects from the history. Preserve identifiers from the relevant turns. Ignore unrelated history. If the topic is unclear, keep the original wording. Do not answer the question.

@@ -1,5 +1,8 @@
+from uuid import uuid4
+
 from fastapi import APIRouter
 
+from app.api.streaming import EventStream
 from app.modules.search.schemas import (
     AskRequest,
     AskResponse,
@@ -30,3 +33,14 @@ async def retrieve(
 @router.post("/ask", summary="Ответ по документам со ссылками на источники")
 async def ask(body: AskRequest, ctx: ViewerContext, pipeline: Pipeline) -> AskResponse:
     return await pipeline.ask(ctx, body)
+
+
+@router.post(
+    "/ask/stream",
+    status_code=200,
+    response_class=EventStream,
+    summary="Потоковый ответ по документам",
+)
+async def ask_stream(body: AskRequest, ctx: ViewerContext, pipeline: Pipeline) -> EventStream:
+    pipeline.check_question(body)
+    return EventStream(lambda emit: pipeline.ask(ctx, body, emit=emit), uuid4())

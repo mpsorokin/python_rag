@@ -2,7 +2,8 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import aclosing
 from time import perf_counter
 from typing import Annotated, Any
 from uuid import UUID
@@ -18,11 +19,13 @@ from app.providers.llm.base import (
     LLMResult,
     Message,
     StopReason,
+    StreamEnd,
 )
 from app.providers.llm.errors import (
     LLMIncompleteError,
     LLMInvalidJSONError,
     LLMRefusalError,
+    LLMUnavailableError,
 )
 
 _JSON_START = re.compile(r"[{\[]")
@@ -41,10 +44,25 @@ class LLMService:
         options: GenerationOptions,
         *,
         prompt_version: str,
+        on_text: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResult:
         """Return visible text. It may be cut short, which the stop reason tells."""
         start = perf_counter()
-        result = await self._provider.generate(messages, options)
+        if on_text is None:
+            result = await self._provider.generate(messages, options)
+        else:
+            parts: list[str] = []
+            end = None
+            async with aclosing(self._provider.stream(messages, options)) as events:
+                async for event in events:
+                    if isinstance(event, StreamEnd):
+                        end = event
+                    else:
+                        parts.append(event.text)
+                        await on_text(event.text)
+            if end is None:
+                raise LLMUnavailableError
+            result = LLMResult("".join(parts), end.usage, end.model, end.stop_reason, end.cost_usd)
         # Refusals and empty answers are billed too, so record them before raising.
         await self._record(
             LLMUsage(

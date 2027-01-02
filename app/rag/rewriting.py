@@ -13,10 +13,11 @@ from app.rag.identifiers import find_identifiers
 from app.rag.prompts import load_prompt
 
 REWRITE_PROMPT = "rewrite-v1"
+CONTEXTUAL_PROMPT = "contextual-v1"
 
 
 class QueryTransformer(Protocol):
-    async def transform(self, workspace_id: UUID, question: str) -> str: ...
+    async def transform(self, workspace_id: UUID, question: str, history: str = "") -> str: ...
 
 
 class _Rewritten(BaseModel):
@@ -31,17 +32,22 @@ class LLMQueryRewriter(QueryTransformer):
             effort=effort, answer_tokens=500, reasoning_tokens=1_000, json_object=True
         )
 
-    async def transform(self, workspace_id: UUID, question: str) -> str:
+    async def transform(self, workspace_id: UUID, question: str, history: str = "") -> str:
+        system, version = self._prompt.text, self._prompt.version
+        if history:
+            for name in ("history-v1", CONTEXTUAL_PROMPT):
+                system += "\n" + load_prompt(name).text
+                version += "+" + name
         result = await self._llm.generate_json(
             _Rewritten,
             workspace_id,
             "rewrite",
             [
-                Message("system", self._prompt.text),
-                Message("user", f"<question>\n{escape_tags(question)}\n</question>"),
+                Message("system", system),
+                Message("user", f"{history}<question>\n{escape_tags(question)}\n</question>"),
             ],
             self._options,
-            prompt_version=self._prompt.version,
+            prompt_version=version,
         )
         return keep_identifiers(question, " ".join(result.query.split()))
 

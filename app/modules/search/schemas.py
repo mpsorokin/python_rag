@@ -101,7 +101,7 @@ class AnswerStatus(StrEnum):
 class AskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    question: Query
+    question: Query = Field(pattern=r"^[^\x00]+$")
     filters: SearchFilters = Field(default_factory=SearchFilters)
 
 

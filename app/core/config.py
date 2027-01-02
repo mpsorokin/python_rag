@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     llm_fallback_models: str = "MiniMax-M3.1-Flash,gpt-6-luna"
     llm_timeout_seconds: float = Field(default=60, gt=0)
     token_budget: TokenBudget = TokenBudget()
+    chat_history_messages: int = Field(default=10, ge=1, le=100)
     # Query rewriting and reranking. After the timeout the search goes on without the step.
     llm_utility_model: str = "MiniMax-M3.1-Flash"
     llm_utility_effort: Effort = "low"
